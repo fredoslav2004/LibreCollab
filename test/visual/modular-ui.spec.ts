@@ -291,13 +291,13 @@ test.describe('Modular UI Shells & New Renderers', () => {
       await assertLayoutHealth(page);
       await expect(page).toHaveScreenshot('ui-notion-hub-light.png', { fullPage: true });
 
-      // Quick Find dialog (Ctrl+K)
+      // Unified command palette (Ctrl+K)
       await page.keyboard.press('Control+k');
-      await expect(page.locator('#nt-qf-dialog')).toBeVisible();
-      await page.fill('#nt-qf-input', 'Watchdog');
-      await expect(page.locator('#nt-qf-list')).toContainText('Watchdog Spec');
+      await expect(page.locator('.lc-cmdk-dialog')).toBeVisible();
+      await page.fill('.lc-cmdk-input', 'Watchdog');
+      await expect(page.locator('.lc-cmdk-results')).toContainText('Watchdog Spec');
       await page.keyboard.press('Enter');
-      await expect(page.locator('#nt-qf-dialog')).toBeHidden();
+      await expect(page.locator('.lc-cmdk-dialog')).toBeHidden();
       await expect(page.locator('#nt-main')).toContainText('Watchdog Spec');
 
       // Dark mode

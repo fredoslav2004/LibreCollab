@@ -167,7 +167,7 @@ test.describe('Pages & Content Renderers', () => {
 
     await page.fill('#pg-search', 'no-such-page-xyz');
     await expect(page.locator('.lc-item-row')).toHaveCount(0);
-    await expect(page.locator('#pg-list')).toContainText('No items yet');
+    await expect(page.locator('#pg-list')).toContainText('No items match your filter.');
     await expect(page.locator('#pg-main')).toContainText('No item selected');
     await assertLayoutHealth(page);
 
@@ -182,13 +182,13 @@ test.describe('Pages & Content Renderers', () => {
     await selectPageItem(page, 'Welcome to LibreCollab');
 
     await page.click('[data-mode="edit"]');
-    await expect(page.locator('#pg-edit-form')).toBeVisible();
+    await expect(page.locator('#pg-content-area .lc-editor')).toBeVisible();
     await assertLayoutHealth(page);
     await expect(page).toHaveScreenshot('pages-edit-light.png', { fullPage: true });
 
-    await page.fill('#pg-edit-form input[name="note"]', 'Visual test revision');
-    await page.fill('#pg-edit-form textarea[name="bodyText"]', '# Welcome to LibreCollab\n\nUpdated by visual test.');
-    await page.click('#pg-edit-form button[type="submit"]');
+    await page.fill('#pg-content-area [data-field="note"]', 'Visual test revision');
+    await page.fill('#pg-content-area .lc-editor-textarea', '# Welcome to LibreCollab\n\nUpdated by visual test.');
+    await page.click('#pg-content-area [data-save]');
     await expect(page.locator('.lc-doc-meta')).toContainText('v3');
     await expect(page.locator('#pg-content-area')).toContainText('Updated by visual test.');
 
@@ -200,39 +200,35 @@ test.describe('Pages & Content Renderers', () => {
     errors.assertClean();
   });
 
-  test('New item dialog light-dismiss, Esc, create, and delete confirm', async ({ page }) => {
+  test('New item inline composer cancel, create, and soft-delete Undo', async ({ page }) => {
     const errors = attachErrorWatchers(page);
-    const dialog = page.locator('#pg-new-dialog');
+    const editor = page.locator('#pg-main .lc-editor');
 
-    // Open and close with Escape
+    // Open and cancel back to document view
     await page.click('#pg-new');
-    await expect(dialog).toBeVisible();
+    await expect(editor).toBeVisible();
     await assertLayoutHealth(page);
     await expect(page).toHaveScreenshot('pages-new-dialog-light.png');
-    await page.keyboard.press('Escape');
-    await expect(dialog).toBeHidden();
-
-    // Open and light-dismiss by clicking backdrop outside dialog bounds
-    await page.click('#pg-new');
-    await expect(dialog).toBeVisible();
-    await page.mouse.click(8, 8);
-    await expect(dialog).toBeHidden();
+    await page.click('#pg-main [data-cancel]');
+    await expect(editor).toBeHidden();
 
     // Create a new item
     await page.click('#pg-new');
-    await page.fill('#pg-new-form input[name="title"]', 'Visual Created Note');
-    await page.fill('#pg-new-form input[name="space"]', 'general');
-    await page.fill('#pg-new-body', '# Created\n\nSmoke item.');
-    await page.click('#pg-new-form button[type="submit"]');
+    await page.fill('#pg-main .lc-editor-title', 'Visual Created Note');
+    await page.fill('#pg-main [data-field="space"]', 'general');
+    await page.fill('#pg-main .lc-editor-textarea', '# Created\n\nSmoke item.');
+    await page.click('#pg-main [data-save]');
     await expect(page.locator('#pg-main .lc-doc-bar h1')).toHaveText('Visual Created Note');
 
-    // Delete cancel then delete accept
-    page.once('dialog', (d) => void d.dismiss());
-    await page.click('#pg-del');
-    await expect(page.locator('#pg-main .lc-doc-bar h1')).toHaveText('Visual Created Note');
+    // Soft-delete -> Undo -> Soft-delete again (zero native browser dialogs)
+    await page.click('#pg-doc-more');
+    await page.locator('.lc-menu button', { hasText: 'Move to Trash' }).click();
+    await expect(page.locator('.lc-item-row', { hasText: 'Visual Created Note' })).toHaveCount(0);
+    await page.locator('#lc-toasts .lc-toast', { hasText: 'Visual Created Note' }).locator('button', { hasText: 'Undo' }).click();
+    await expect(page.locator('.lc-item-row', { hasText: 'Visual Created Note' })).toHaveCount(1);
 
-    page.once('dialog', (d) => void d.accept());
-    await page.click('#pg-del');
+    await page.click('#pg-doc-more');
+    await page.locator('.lc-menu button', { hasText: 'Move to Trash' }).click();
     await expect(page.locator('.lc-item-row', { hasText: 'Visual Created Note' })).toHaveCount(0);
     await assertLayoutHealth(page);
     errors.assertClean();

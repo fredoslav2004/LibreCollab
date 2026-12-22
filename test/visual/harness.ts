@@ -245,6 +245,7 @@ async function start() {
     tokens: new Map<string, any>(),
     roles: new Map<string, any>(),
     assignments: new Map<string, string[]>(),
+    spaces: new Map<string, any>(),
     items: new Map<string, any>(),
     revisions: new Map<string, any[]>(),
     links: [] as any[],
@@ -258,9 +259,27 @@ async function start() {
     state.tokens.clear();
     state.roles.clear();
     state.assignments.clear();
+    state.spaces.clear();
     state.items.clear();
     state.revisions.clear();
     state.links = [];
+
+    state.spaces.set('experimenting', {
+      id: 'experimenting',
+      name: 'Experimenting',
+      description: 'Sandbox workspace for demos, prototypes, and experiments.',
+      isDefault: true,
+      createdAt: '2026-12-20T08:00:00.000Z',
+      updatedAt: '2026-12-20T08:00:00.000Z',
+    });
+    state.spaces.set('real', {
+      id: 'real',
+      name: 'Real',
+      description: 'Production workspace.',
+      isDefault: false,
+      createdAt: '2026-12-20T08:00:00.000Z',
+      updatedAt: '2026-12-20T08:00:00.000Z',
+    });
 
     state.users.set('u-owner', { id: 'u-owner', email: 'owner@librecollab.test', name: 'Alex Owner', password: 'Password123!', isOwner: true, createdAt: '2026-12-20T09:00:00.000Z' });
     state.users.set('u-editor', { id: 'u-editor', email: 'editor@librecollab.test', name: 'Sam Editor', password: 'Password123!', isOwner: false, createdAt: '2026-12-20T10:00:00.000Z' });
@@ -284,7 +303,7 @@ async function start() {
     });
 
     for (const item of SEED_CONTENT) {
-      state.items.set(item.id, { ...item, blobId: null, metadata: {} });
+      state.items.set(item.id, { ...item, workspaceId: 'experimenting', blobId: null, metadata: {} });
       state.revisions.set(item.id, [
         ...(item.version > 1
           ? [
@@ -614,6 +633,129 @@ async function start() {
     `,
   });
 
+  const spacesFiles = await readPluginDir('protocol-spaces');
+  await kernel.createPlugin({
+    manifest: spacesFiles.manifest,
+    client: spacesFiles.client,
+    server: `
+      export function apply(_ctx, host) {
+        const st = globalThis.__lcVisualState;
+        const identity = host.get('protocol.identity');
+        const normalizeId = (raw) => String(raw || '').toLowerCase().trim().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64);
+        const withCount = (s) => {
+          let itemCount = 0;
+          for (const it of st.items.values()) if (!it.deletedAt && (it.workspaceId || 'experimenting') === s.id) itemCount++;
+          return { ...s, itemCount };
+        };
+        const getDefaultId = () => {
+          for (const s of st.spaces.values()) if (s.isDefault) return s.id;
+          return st.spaces.keys().next().value || 'experimenting';
+        };
+        const service = {
+          list: async () => [...st.spaces.values()].map(withCount).sort((a, b) => (a.isDefault === b.isDefault ? a.id.localeCompare(b.id) : a.isDefault ? -1 : 1)),
+          get: async (id) => { const s = st.spaces.get(normalizeId(id)); return s ? withCount(s) : null; },
+          getDefaultId: async () => getDefaultId(),
+          ensure: async (id) => {
+            const nid = normalizeId(id) || 'experimenting';
+            if (!st.spaces.has(nid)) {
+              const now = new Date().toISOString();
+              st.spaces.set(nid, { id: nid, name: nid.charAt(0).toUpperCase() + nid.slice(1), description: '', isDefault: st.spaces.size === 0, createdAt: now, updatedAt: now });
+            }
+            return withCount(st.spaces.get(nid));
+          },
+          create: async (input) => {
+            const id = normalizeId(input.id || input.name);
+            if (!id) throw Object.assign(new Error('Invalid space id'), { status: 400 });
+            if (st.spaces.has(id)) throw Object.assign(new Error('Space already exists'), { status: 409 });
+            const now = new Date().toISOString();
+            const isDefault = Boolean(input.isDefault) || st.spaces.size === 0;
+            if (isDefault) for (const s of st.spaces.values()) s.isDefault = false;
+            const s = { id, name: String(input.name || id).trim(), description: String(input.description || '').trim(), isDefault, createdAt: now, updatedAt: now };
+            st.spaces.set(id, s);
+            return withCount(s);
+          },
+          update: async (id, input) => {
+            const nid = normalizeId(id);
+            const cur = st.spaces.get(nid);
+            if (!cur) throw Object.assign(new Error('Space not found'), { status: 404 });
+            const nextDefault = input.isDefault !== undefined ? Boolean(input.isDefault) : cur.isDefault;
+            if (nextDefault) for (const s of st.spaces.values()) s.isDefault = false;
+            const next = { ...cur, name: input.name !== undefined ? String(input.name).trim() : cur.name, description: input.description !== undefined ? String(input.description).trim() : cur.description, isDefault: nextDefault, updatedAt: new Date().toISOString() };
+            st.spaces.set(nid, next);
+            return withCount(next);
+          },
+          delete: async (id, opts = {}) => {
+            const nid = normalizeId(id);
+            const cur = st.spaces.get(nid);
+            if (!cur) throw Object.assign(new Error('Space not found'), { status: 404 });
+            if (st.spaces.size <= 1) throw Object.assign(new Error('Cannot delete the last space'), { status: 400 });
+            const count = withCount(cur).itemCount;
+            if (opts.moveTo) {
+              const targetId = normalizeId(opts.moveTo);
+              if (!st.spaces.has(targetId) || targetId === nid) throw Object.assign(new Error('Invalid moveTo space'), { status: 400 });
+              for (const it of st.items.values()) {
+                if ((it.workspaceId || 'experimenting') === nid) {
+                  it.workspaceId = targetId;
+                  it.updatedAt = new Date().toISOString();
+                }
+              }
+            } else if (count > 0 && !opts.force) {
+              throw Object.assign(new Error('Space is not empty'), { status: 409, itemCount: count });
+            } else if (opts.force) {
+              for (const [iid, it] of [...st.items.entries()]) {
+                if ((it.workspaceId || 'experimenting') === nid) {
+                  st.items.delete(iid);
+                  st.revisions.delete(iid);
+                  st.links = st.links.filter((l) => l.source_id !== iid && l.target_id !== iid);
+                }
+              }
+            }
+            st.spaces.delete(nid);
+            if (cur.isDefault) {
+              const first = st.spaces.values().next().value;
+              if (first) first.isDefault = true;
+            }
+            return { deleted: true, movedCount: opts.moveTo ? count : 0, deletedItems: opts.force ? count : 0 };
+          },
+        };
+        host.provide('protocol.spaces', service);
+        const auth = async (c, perm) => {
+          if (!identity) return { ok: true, principal: null };
+          const p = await identity.authenticate(c.req.raw);
+          if (!p || !identity.hasPermission(p, perm)) return { ok: false, res: c.json({ error: 'Forbidden' }, p ? 403 : 401) };
+          return { ok: true, principal: p };
+        };
+        host.route('GET', '/api/spaces', async (c) => {
+          const a = await auth(c, 'content.read'); if (!a.ok) return a.res;
+          return c.json({ spaces: await service.list(), defaultSpaceId: await service.getDefaultId() });
+        });
+        host.route('GET', '/api/spaces/:id', async (c) => {
+          const a = await auth(c, 'content.read'); if (!a.ok) return a.res;
+          const s = await service.get(c.lcParams.id);
+          if (!s) return c.json({ error: 'Space not found' }, 404);
+          return c.json({ space: s });
+        });
+        host.route('POST', '/api/spaces', async (c) => {
+          const a = await auth(c, 'content.write'); if (!a.ok) return a.res;
+          try { return c.json({ space: await service.create(await c.req.json()) }, 201); }
+          catch (err) { return c.json({ error: err.message }, err.status || 400); }
+        });
+        host.route('PUT', '/api/spaces/:id', async (c) => {
+          const a = await auth(c, 'content.write'); if (!a.ok) return a.res;
+          try { return c.json({ space: await service.update(c.lcParams.id, await c.req.json()) }); }
+          catch (err) { return c.json({ error: err.message }, err.status || 400); }
+        });
+        host.route('DELETE', '/api/spaces/:id', async (c) => {
+          const a = await auth(c, 'content.delete'); if (!a.ok) return a.res;
+          const moveTo = c.req.query('moveTo') || undefined;
+          const force = c.req.query('force') === 'true' || c.req.query('force') === '1';
+          try { return c.json({ ok: true, ...(await service.delete(c.lcParams.id, { moveTo, force })) }); }
+          catch (err) { return c.json({ error: err.message, ...(err.itemCount !== undefined ? { itemCount: err.itemCount } : {}) }, err.status || 400); }
+        });
+      }
+    `,
+  });
+
   await kernel.createPlugin({
     manifest: {
       id: 'protocol-content',
@@ -623,7 +765,7 @@ async function start() {
       category: 'protocol',
       provides: [{ capability: 'protocol.content', version: '1.0.0' }],
       requires: [{ capability: 'storage.postgres', range: '^1.0.0' }, { capability: 'storage.blob', range: '^1.0.0' }],
-      optionalRequires: [{ capability: 'protocol.events', range: '^1.0.0' }, { capability: 'protocol.identity', range: '^1.0.0' }],
+      optionalRequires: [{ capability: 'protocol.events', range: '^1.0.0' }, { capability: 'protocol.identity', range: '^1.0.0' }, { capability: 'protocol.spaces', range: '^1.0.0' }],
       server: 'server.ts',
     },
     server: `
@@ -631,9 +773,16 @@ async function start() {
       export function apply(_ctx, host) {
         const st = globalThis.__lcVisualState;
         const identity = host.get('protocol.identity');
-        const listSpaces = () => {
+        const spaces = host.get('protocol.spaces');
+        const normalizeWs = (raw) => String(raw || '').toLowerCase().trim();
+        const listSpaces = (workspaceId) => {
+          const ws = workspaceId && workspaceId !== 'all' ? normalizeWs(workspaceId) : null;
           const map = new Map();
-          for (const it of st.items.values()) map.set(it.space, (map.get(it.space) || 0) + 1);
+          for (const it of st.items.values()) {
+            if (it.deletedAt) continue;
+            if (ws && (it.workspaceId || 'experimenting') !== ws) continue;
+            map.set(it.space, (map.get(it.space) || 0) + 1);
+          }
           return [...map.entries()].map(([space, count]) => ({ space, count })).sort((a, b) => a.space.localeCompare(b.space));
         };
         const toSlug = (raw) =>
@@ -643,8 +792,49 @@ async function start() {
             .replace(/[^a-z0-9]+/g, '-')
             .replace(/^-+|-+$/g, '')
             .slice(0, 80) || crypto.randomUUID().slice(0, 8);
+        const inferMediaType = (bodyText) => {
+          const trimmed = String(bodyText || '').trim();
+          if (!trimmed) return 'text/markdown';
+          const lower = trimmed.toLowerCase();
+          if (lower.startsWith('@startuml') || lower.startsWith('@startmindmap') || lower.startsWith('@startgantt') || lower.startsWith('@startjson')) return 'text/vnd.plantuml';
+          if (/^(flowchart\\s|graph\\s|sequenceDiagram\\b|classDiagram\\b|stateDiagram\\b|erDiagram\\b|gantt\\b|pie\\b)/i.test(trimmed)) return 'text/vnd.mermaid';
+          if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+            try { JSON.parse(trimmed); return 'application/json'; } catch {}
+          }
+          if (lower.startsWith('<!doctype html') || lower.startsWith('<html')) return 'text/html';
+          return 'text/markdown';
+        };
+        const inferTitle = (bodyText, slug) => {
+          const lines = String(bodyText || '').split(/\\r?\\n/);
+          for (const raw of lines) {
+            let line = raw.trim();
+            if (!line) continue;
+            line = line.replace(/^#+\\s*/, '').replace(/^%%\\s*/, '').replace(/^title\\s+/i, '').trim();
+            if (!line || /^@start\\w+/i.test(line)) continue;
+            return line.slice(0, 80);
+          }
+          return String(slug || '').trim() || 'Untitled';
+        };
+        const pickUniqueSlug = (workspaceId, space, baseSlug) => {
+          const used = new Set();
+          for (const it of st.items.values()) {
+            if ((it.workspaceId || 'experimenting') === workspaceId && it.space === space) used.add(it.slug);
+          }
+          if (!used.has(baseSlug)) return baseSlug;
+          for (let i = 2; i < 1000; i++) {
+            const candidate = baseSlug + '-' + i;
+            if (!used.has(candidate)) return candidate;
+          }
+          return baseSlug.slice(0, 71) + '-' + crypto.randomUUID().slice(0, 8);
+        };
         const service = {
           list: async (filter) => [...st.items.values()].filter((it) => {
+            if (Boolean(filter?.onlyTrash)) {
+              if (!it.deletedAt) return false;
+            } else if (!filter?.includeTrash && it.deletedAt) {
+              return false;
+            }
+            if (filter?.workspaceId && filter.workspaceId !== 'all' && (it.workspaceId || 'experimenting') !== normalizeWs(filter.workspaceId)) return false;
             if (filter?.space && it.space !== filter.space) return false;
             if (filter?.mediaType && it.mediaType !== filter.mediaType) return false;
             if (filter?.search) {
@@ -653,13 +843,26 @@ async function start() {
             }
             return true;
           }).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-          listSpaces: async () => listSpaces(),
-          get: async (idOrRef) => {
-            if (st.items.has(idOrRef)) return st.items.get(idOrRef);
-            if (String(idOrRef).includes('/')) {
-              const [sp, sl] = String(idOrRef).split('/', 2);
+          listSpaces: async (workspaceId) => listSpaces(workspaceId),
+          get: async (idOrRef, workspaceId, opts = {}) => {
+            if (st.items.has(idOrRef)) {
+              const found = st.items.get(idOrRef);
+              if (found.deletedAt && !opts.includeTrash) return null;
+              return found;
+            }
+            const parts = String(idOrRef).split('/');
+            if (parts.length === 3) {
+              const [ws, sp, sl] = parts;
               for (const it of st.items.values()) {
-                if (it.space === sp && it.slug === sl) return it;
+                if (it.deletedAt && !opts.includeTrash) continue;
+                if ((it.workspaceId || 'experimenting') === normalizeWs(ws) && it.space === sp && it.slug === sl) return it;
+              }
+            } else if (parts.length === 2) {
+              const [sp, sl] = parts;
+              const ws = workspaceId ? normalizeWs(workspaceId) : null;
+              for (const it of st.items.values()) {
+                if (it.deletedAt && !opts.includeTrash) continue;
+                if ((!ws || (it.workspaceId || 'experimenting') === ws) && it.space === sp && it.slug === sl) return it;
               }
             }
             return null;
@@ -667,10 +870,22 @@ async function start() {
           create: async (input) => {
             const id = 'item-' + crypto.randomUUID().slice(0, 8);
             const now = new Date().toISOString();
-            const space = String(input.space || 'general').trim().toLowerCase();
-            const slug = toSlug(input.slug || input.title || id);
+            const rawWs = input.workspaceId || input.workspace;
+            const workspaceId = rawWs ? normalizeWs(rawWs) : (spaces ? await spaces.getDefaultId() : 'experimenting');
+            if (spaces) await spaces.ensure(workspaceId);
             const metadata = input.metadata && typeof input.metadata === 'object' ? input.metadata : {};
-            const item = { id, space, slug, title: input.title, mediaType: input.mediaType || 'text/plain', bodyText: input.bodyText ?? '', blobId: null, metadata, version: 1, createdBy: input.actor || 'system', updatedBy: input.actor || 'system', createdAt: now, updatedAt: now };
+            let space = String(input.space || '').trim().toLowerCase();
+            const parentId = typeof metadata.parentId === 'string' ? metadata.parentId.trim() : '';
+            if (!space && parentId && st.items.has(parentId)) {
+              space = String(st.items.get(parentId).space || '').trim().toLowerCase();
+            }
+            if (!space) space = 'general';
+            const mediaType = String(input.mediaType || '').trim() || inferMediaType(input.bodyText);
+            const explicitSlug = String(input.slug || '').trim();
+            const title = String(input.title || '').trim() || inferTitle(input.bodyText, explicitSlug);
+            const baseSlug = toSlug(explicitSlug || title);
+            const slug = explicitSlug ? baseSlug : pickUniqueSlug(workspaceId, space, baseSlug);
+            const item = { id, workspaceId, space, slug, title, mediaType, bodyText: input.bodyText ?? '', blobId: null, metadata, version: 1, createdBy: input.actor || 'system', updatedBy: input.actor || 'system', createdAt: now, updatedAt: now };
             st.items.set(id, item);
             st.revisions.set(id, [{ id: id + '-rev-1', itemId: id, version: 1, title: item.title, mediaType: item.mediaType, bodyText: item.bodyText, metadata, author: item.createdBy, note: input.note || 'Created', createdAt: now }]);
             return item;
@@ -679,18 +894,91 @@ async function start() {
             const cur = st.items.get(id);
             if (!cur) throw new Error('Not found');
             const now = new Date().toISOString();
+            const rawWs = input.workspaceId || input.workspace;
+            const workspaceId = rawWs ? normalizeWs(rawWs) : (cur.workspaceId || 'experimenting');
+            if (spaces && rawWs) await spaces.ensure(workspaceId);
+            const nextSpace = input.space !== undefined && String(input.space).trim() ? String(input.space).trim().toLowerCase() : cur.space;
+            const nextSlug = nextSpace !== cur.space || workspaceId !== cur.workspaceId ? pickUniqueSlug(workspaceId, nextSpace, cur.slug) : cur.slug;
+            const nextBody = input.bodyText ?? cur.bodyText;
+            const nextTitle = input.title !== undefined ? (String(input.title).trim() || inferTitle(nextBody)) : cur.title;
+            const nextMediaType = input.mediaType !== undefined ? (String(input.mediaType).trim() || inferMediaType(nextBody)) : cur.mediaType;
             const nextMeta = input.metadata !== undefined ? input.metadata : (cur.metadata || {});
-            const next = { ...cur, title: input.title ?? cur.title, mediaType: input.mediaType ?? cur.mediaType, bodyText: input.bodyText ?? cur.bodyText, metadata: nextMeta, version: cur.version + 1, updatedBy: input.actor || cur.updatedBy, updatedAt: now };
+            const next = { ...cur, workspaceId, space: nextSpace, slug: nextSlug, title: nextTitle, mediaType: nextMediaType, bodyText: nextBody, metadata: nextMeta, version: cur.version + 1, updatedBy: input.actor || cur.updatedBy, updatedAt: now };
             st.items.set(id, next);
             const revs = st.revisions.get(id) || [];
             revs.unshift({ id: id + '-rev-' + next.version, itemId: id, version: next.version, title: next.title, mediaType: next.mediaType, bodyText: next.bodyText, metadata: nextMeta, author: next.updatedBy, note: input.note || 'Updated', createdAt: now });
             st.revisions.set(id, revs);
             return next;
           },
-          delete: async (id) => {
-            st.revisions.delete(id);
-            st.links = st.links.filter((l) => l.source_id !== id && l.target_id !== id);
-            return st.items.delete(id);
+          delete: async (id, opts = {}) => {
+            const cur = st.items.get(id);
+            if (!cur) return false;
+            if (opts.permanent) {
+              st.revisions.delete(id);
+              st.links = st.links.filter((l) => l.source_id !== id && l.target_id !== id);
+              return st.items.delete(id);
+            }
+            if (!cur.deletedAt) {
+              cur.deletedAt = new Date().toISOString();
+              st.items.set(id, cur);
+            }
+            return true;
+          },
+          restore: async (id) => {
+            const cur = st.items.get(id);
+            if (!cur) throw new Error('Not found');
+            cur.deletedAt = null;
+            cur.updatedAt = new Date().toISOString();
+            st.items.set(id, cur);
+            return cur;
+          },
+          emptyTrash: async (workspaceId) => {
+            const ws = workspaceId && workspaceId !== 'all' ? normalizeWs(workspaceId) : null;
+            let count = 0;
+            for (const [id, it] of [...st.items.entries()]) {
+              if (!it.deletedAt) continue;
+              if (ws && (it.workspaceId || 'experimenting') !== ws) continue;
+              st.items.delete(id);
+              st.revisions.delete(id);
+              st.links = st.links.filter((l) => l.source_id !== id && l.target_id !== id);
+              count++;
+            }
+            return count;
+          },
+          duplicate: async (id, actor) => {
+            const src = st.items.get(id);
+            if (!src || src.deletedAt) throw new Error('Not found');
+            return service.create({
+              workspaceId: src.workspaceId,
+              space: src.space,
+              title: src.title + ' (copy)',
+              mediaType: src.mediaType,
+              bodyText: src.bodyText,
+              metadata: JSON.parse(JSON.stringify(src.metadata || {})),
+              actor,
+              note: 'Duplicated from ' + src.id,
+            });
+          },
+          bulkDelete: async (ids, opts = {}) => {
+            let count = 0;
+            for (const id of ids || []) {
+              if (await service.delete(id, opts)) count++;
+            }
+            return count;
+          },
+          bulkMove: async ({ ids, workspaceId, space, parentId }) => {
+            const moved = [];
+            for (const id of ids || []) {
+              const cur = st.items.get(id);
+              if (!cur || cur.deletedAt) continue;
+              const nextMeta = { ...(cur.metadata || {}) };
+              if (parentId !== undefined) {
+                if (parentId && parentId !== id) nextMeta.parentId = parentId;
+                else delete nextMeta.parentId;
+              }
+              moved.push(await service.update(id, { workspaceId, space, metadata: nextMeta, note: 'Moved' }));
+            }
+            return moved;
           },
           listRevisions: async (id) => st.revisions.get(id) || [],
           addLink: async (input) => {
@@ -725,28 +1013,70 @@ async function start() {
         };
         host.route('GET', '/api/content', async (c) => {
           const a = await auth(c, 'content.read'); if (!a.ok) return a.res;
-          return c.json({ items: await service.list({ space: c.req.query('space') || undefined, mediaType: c.req.query('mediaType') || undefined, search: c.req.query('search') || undefined }), spaces: await service.listSpaces() });
+          const ws = c.req.query('workspace') || c.req.query('workspaceId') || undefined;
+          const filterWs = ws && ws !== 'all' ? ws : undefined;
+          return c.json({
+            items: await service.list({ workspaceId: filterWs, space: c.req.query('space') || undefined, mediaType: c.req.query('mediaType') || undefined, search: c.req.query('search') || undefined }),
+            spaces: await service.listSpaces(filterWs),
+            workspaceId: filterWs || 'all',
+          });
+        });
+        host.route('GET', '/api/content/trash', async (c) => {
+          const a = await auth(c, 'content.read'); if (!a.ok) return a.res;
+          const ws = c.req.query('workspace') || c.req.query('workspaceId') || undefined;
+          const filterWs = ws && ws !== 'all' ? ws : undefined;
+          return c.json({ items: await service.list({ workspaceId: filterWs, onlyTrash: true }) });
+        });
+        host.route('POST', '/api/content/trash/empty', async (c) => {
+          const a = await auth(c, 'content.delete'); if (!a.ok) return a.res;
+          const body = await c.req.json().catch(() => ({}));
+          const deleted = await service.emptyTrash(body.workspaceId || undefined);
+          return c.json({ ok: true, deleted });
+        });
+        host.route('POST', '/api/content/bulk-delete', async (c) => {
+          const a = await auth(c, 'content.delete'); if (!a.ok) return a.res;
+          const body = await c.req.json();
+          const count = await service.bulkDelete(body.ids || [], { permanent: Boolean(body.permanent) });
+          return c.json({ ok: true, count });
+        });
+        host.route('POST', '/api/content/bulk-move', async (c) => {
+          const a = await auth(c, 'content.write'); if (!a.ok) return a.res;
+          const body = await c.req.json();
+          const moved = await service.bulkMove(body);
+          return c.json({ ok: true, items: moved, count: moved.length });
+        });
+        host.route('POST', '/api/content/:id/restore', async (c) => {
+          const a = await auth(c, 'content.delete'); if (!a.ok) return a.res;
+          try { return c.json({ item: await service.restore(c.lcParams.id) }); }
+          catch (err) { return c.json({ error: err.message }, 404); }
+        });
+        host.route('POST', '/api/content/:id/duplicate', async (c) => {
+          const a = await auth(c, 'content.write'); if (!a.ok) return a.res;
+          try { return c.json({ item: await service.duplicate(c.lcParams.id, a.principal?.email) }, 201); }
+          catch (err) { return c.json({ error: err.message }, 404); }
         });
         host.route('GET', '/api/content/:id', async (c) => {
           const a = await auth(c, 'content.read'); if (!a.ok) return a.res;
-          const item = await service.get(c.lcParams.id);
+          const includeTrash = c.req.query('includeTrash') === '1' || c.req.query('includeTrash') === 'true';
+          const item = await service.get(c.lcParams.id, c.req.query('workspace') || c.req.query('workspaceId') || undefined, { includeTrash });
           if (!item) return c.json({ error: 'Not found' }, 404);
           return c.json({ item, links: await service.listLinks(item.id) });
         });
         host.route('POST', '/api/content', async (c) => {
           const a = await auth(c, 'content.write'); if (!a.ok) return a.res;
           const body = await c.req.json();
-          return c.json({ item: await service.create({ ...body, actor: a.principal?.email }) }, 201);
+          return c.json({ item: await service.create({ ...body, workspaceId: body.workspaceId ?? body.workspace, actor: a.principal?.email }) }, 201);
         });
         host.route('PUT', '/api/content/:id', async (c) => {
           const a = await auth(c, 'content.write'); if (!a.ok) return a.res;
           const body = await c.req.json();
-          return c.json({ item: await service.update(c.lcParams.id, { ...body, actor: a.principal?.email }) });
+          return c.json({ item: await service.update(c.lcParams.id, { ...body, workspaceId: body.workspaceId ?? body.workspace, actor: a.principal?.email }) });
         });
         host.route('DELETE', '/api/content/:id', async (c) => {
           const a = await auth(c, 'content.delete'); if (!a.ok) return a.res;
-          await service.delete(c.lcParams.id);
-          return c.json({ ok: true });
+          const permanent = c.req.query('permanent') === 'true' || c.req.query('permanent') === '1';
+          await service.delete(c.lcParams.id, { permanent });
+          return c.json({ ok: true, permanent });
         });
         host.route('GET', '/api/content/:id/revisions', async (c) => {
           const a = await auth(c, 'content.read'); if (!a.ok) return a.res;

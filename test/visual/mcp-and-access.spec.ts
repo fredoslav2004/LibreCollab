@@ -84,6 +84,7 @@ test.describe('MCP & Access Controls', () => {
     // Delete temp user
     const tempRow = page.locator('#ac-body tr', { hasText: 'temp@librecollab.test' });
     await tempRow.locator('[data-del-user]').click();
+    await page.locator('dialog[open] button', { hasText: 'Delete user' }).click();
     await expect(page.locator('#ac-body')).not.toContainText('temp@librecollab.test');
 
     errors.assertClean();
