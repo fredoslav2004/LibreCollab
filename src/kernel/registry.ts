@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type {
+  KernelSetupState,
   KernelStateFile,
   MarketplaceCatalogEntry,
   PluginFiles,
@@ -39,6 +40,7 @@ export class PluginRegistry {
     readonly dataDir: string,
     private readonly stdlibDir: string,
     private readonly marketplacePath: string,
+    private readonly options?: { enableAllStdlib?: boolean },
   ) {
     this.pluginsDir = path.join(dataDir, 'plugins');
     this.statePath = path.join(dataDir, 'state.json');
@@ -58,6 +60,7 @@ export class PluginRegistry {
         version: 1,
         bindings: parsed.bindings ?? {},
         pendingUiRevert: parsed.pendingUiRevert,
+        setup: parsed.setup,
         plugins: parsed.plugins ?? {},
       };
     } catch {
@@ -98,6 +101,21 @@ export class PluginRegistry {
     await this.saveState();
   }
 
+  getSetupState(): KernelSetupState {
+    return this.state.setup ? { ...this.state.setup } : { completed: false };
+  }
+
+  async setSetupState(patch: Partial<KernelSetupState>): Promise<KernelSetupState> {
+    const prev = this.getSetupState();
+    this.state.setup = {
+      ...prev,
+      ...patch,
+      completed: patch.completed ?? prev.completed,
+    };
+    await this.saveState();
+    return { ...this.state.setup };
+  }
+
   /**
    * Copies stdlib plugins into DATA_DIR/plugins on first boot (or when a new
    * stdlib plugin has never been tracked before). Never overwrites user edits.
@@ -132,8 +150,11 @@ export class PluginRegistry {
         await copyDir(srcDir, destDir);
       }
 
+      const enableAll = this.options?.enableAllStdlib !== false;
+      const shouldEnable = enableAll || Boolean(manifest.system) || manifest.defaultEnabled === true;
+
       this.state.plugins[manifest.id] = {
-        enabled: true,
+        enabled: shouldEnable,
         revision: 1,
         source: 'stdlib',
         config: { ...(manifest.defaultConfig ?? {}) },

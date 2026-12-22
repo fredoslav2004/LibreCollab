@@ -22,10 +22,71 @@ const kernel = new LibreCollabKernel({
 });
 
 await kernel.start();
+
+process.on('unhandledRejection', (reason) => {
+  const err = reason instanceof Error ? reason : new Error(String(reason));
+  kernel.logEvent({
+    level: 'error',
+    pluginId: 'kernel',
+    source: 'server',
+    message: `Unhandled promise rejection: ${err.message}`,
+    stack: err.stack,
+  });
+});
+
+process.on('uncaughtException', (err) => {
+  kernel.logEvent({
+    level: 'error',
+    pluginId: 'kernel',
+    source: 'server',
+    message: `Uncaught exception: ${err.message}`,
+    stack: err.stack,
+  });
+});
+
 const app = createKernelHttpApp(kernel, publicDir);
 
 const server = serve({ fetch: app.fetch, port, hostname }, (info) => {
   console.log(`LibreCollab kernel listening on http://${info.address}:${info.port} (public: ${publicUrl})`);
+  if (process.env.AUTO_SEED_DEMO === 'true' || process.env.AUTO_SEED_DEMO === '1') {
+    import('node:child_process')
+      .then(({ spawn }) => {
+        const seedPath = path.join(rootDir, 'scripts', 'seed-demo.mjs');
+        kernel.logEvent({
+          level: 'info',
+          pluginId: 'kernel',
+          source: 'server',
+          message: `AUTO_SEED_DEMO enabled — launching ${seedPath}`,
+        });
+        const child = spawn(process.execPath, [seedPath], {
+          stdio: 'inherit',
+          env: {
+            ...process.env,
+            TARGET_URL: `http://127.0.0.1:${info.port}`,
+            LC_URL: `http://127.0.0.1:${info.port}`,
+            LC_TOKEN: process.env.BOOTSTRAP_API_TOKEN || process.env.LC_TOKEN || '',
+            LC_EMAIL: process.env.ADMIN_EMAIL || process.env.LC_EMAIL || '',
+            LC_PASSWORD: process.env.ADMIN_PASSWORD || process.env.LC_PASSWORD || '',
+          },
+        });
+        child.on('exit', (code) => {
+          kernel.logEvent({
+            level: code === 0 ? 'info' : 'warn',
+            pluginId: 'kernel',
+            source: 'server',
+            message: `AUTO_SEED_DEMO exited with code ${code ?? 'null'}`,
+          });
+        });
+      })
+      .catch((err) => {
+        kernel.logEvent({
+          level: 'error',
+          pluginId: 'kernel',
+          source: 'server',
+          message: `Failed to launch AUTO_SEED_DEMO: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      });
+  }
 });
 
 const shutdown = async (signal: string) => {

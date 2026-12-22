@@ -40,6 +40,10 @@ export interface PluginManifest {
   defaultConfig?: Record<string, unknown>;
   tags?: string[];
   system?: boolean;
+  /** Marks a bundled plugin as part of the official LibreCollab core distribution. */
+  core?: boolean;
+  /** Controls whether a bundled plugin starts enabled on a brand-new instance (unless ENABLE_ALL_STDLIB=true). */
+  defaultEnabled?: boolean;
 }
 
 export type PluginStatus =
@@ -100,10 +104,18 @@ export interface UiModuleInfo {
   revision: number;
 }
 
+export interface KernelSetupState {
+  completed: boolean;
+  preset?: string;
+  setupPluginId?: string | null;
+  completedAt?: string;
+}
+
 export interface KernelStateFile {
   version: 1;
   bindings: Record<string, string>; // capability -> preferred pluginId
   pendingUiRevert?: UiTrialState;
+  setup?: KernelSetupState;
   plugins: Record<
     string,
     {
@@ -146,6 +158,21 @@ export interface KernelLogEntry {
   level: 'info' | 'warn' | 'error';
   pluginId: string;
   message: string;
+  source?: 'server' | 'http' | 'client';
+  requestId?: string;
+  stack?: string;
+  method?: string;
+  url?: string;
+  status?: number;
+  durationMs?: number;
+  meta?: Record<string, unknown>;
+}
+
+export interface InstallUrlOptions {
+  ref?: string;
+  path?: string;
+  expectedSha256?: string;
+  allowUnpinned?: boolean;
 }
 
 export interface PluginLogger {
@@ -198,8 +225,9 @@ export interface KernelApi {
   reloadPlugin(id: string): Promise<PluginRecord>;
   listMarketplace(): Promise<MarketplaceCatalogEntry[]>;
   installFromMarketplace(id: string): Promise<PluginRecord>;
-  installFromUrl(url: string): Promise<PluginRecord>;
+  installFromUrl(url: string, options?: InstallUrlOptions): Promise<PluginRecord>;
   getLogs(limit?: number): KernelLogEntry[];
+  logEvent(entry: Omit<KernelLogEntry, 'ts'>): void;
   setAuthGuard(guard: AuthGuard | null): () => void;
   getAuthGuard(): AuthGuard | null;
   env: Record<string, string | undefined>;

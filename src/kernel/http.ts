@@ -1,8 +1,9 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Hono, type Context } from 'hono';
 import type { LibreCollabKernel } from './host.js';
-import type { AuthPrincipal } from './types.js';
+import type { AuthPrincipal, InstallUrlOptions } from './types.js';
 
 const MIME_MAP: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -31,6 +32,53 @@ const MIME_MAP: Record<string, string> = {
 
 export function createKernelHttpApp(kernel: LibreCollabKernel, publicDir: string): Hono {
   const app = new Hono();
+
+  // Structured request tracing & HTTP error logging middleware
+  app.use('*', async (c, next) => {
+    const incomingId = c.req.header('x-request-id');
+    const requestId =
+      incomingId && /^[A-Za-z0-9._-]{1,64}$/.test(incomingId)
+        ? incomingId
+        : crypto.randomUUID().slice(0, 12);
+    const start = Date.now();
+    c.header('X-Request-Id', requestId);
+    await next();
+    const durationMs = Date.now() - start;
+    const status = c.res.status;
+    const reqPath = c.req.path;
+    const isClientLog = reqPath === '/api/kernel/logs/client';
+    if (!isClientLog && status >= 400) {
+      kernel.logEvent({
+        level: status >= 500 ? 'error' : 'warn',
+        pluginId: 'http',
+        source: 'http',
+        requestId,
+        method: c.req.method,
+        url: reqPath,
+        status,
+        durationMs,
+        message: `${c.req.method} ${reqPath} -> ${status} (${durationMs}ms)`,
+      });
+    }
+  });
+
+  app.onError((err, c) => {
+    const requestId = c.res.headers.get('X-Request-Id') || crypto.randomUUID().slice(0, 12);
+    const message = err instanceof Error ? err.message : String(err);
+    const stack = err instanceof Error ? err.stack : undefined;
+    kernel.logEvent({
+      level: 'error',
+      pluginId: 'http',
+      source: 'http',
+      requestId,
+      method: c.req.method,
+      url: c.req.path,
+      status: 500,
+      message: `Unhandled error on ${c.req.method} ${c.req.path}: ${message}`,
+      stack,
+    });
+    return c.json({ error: message, requestId }, 500);
+  });
 
   const authorize = async (
     c: Context,
@@ -87,6 +135,7 @@ export function createKernelHttpApp(kernel: LibreCollabKernel, publicDir: string
       publicUrl: kernel.publicUrl,
       authRequired: Boolean(guard),
       setupNeeded,
+      setupState: kernel.getSetupState(),
       principal,
       uiShell,
       uiModules,
@@ -293,8 +342,136 @@ export function createKernelHttpApp(kernel: LibreCollabKernel, publicDir: string
   app.get('/api/kernel/logs', async (c) => {
     const auth = await authorize(c, 'plugins.read');
     if (!auth.ok) return auth.response;
-    const limit = Number(c.req.query('limit') ?? '120');
-    return c.json({ logs: kernel.getLogs(Number.isFinite(limit) ? limit : 120) });
+    const limit = Number(c.req.query('limit') ?? '200');
+    const logs = kernel.getLogs(Number.isFinite(limit) ? limit : 200, {
+      level: c.req.query('level') || undefined,
+      pluginId: c.req.query('pluginId') || undefined,
+      source: c.req.query('source') || undefined,
+      q: c.req.query('q') || undefined,
+    });
+    return c.json({ logs });
+  });
+
+  // Client-side error & diagnostic ingestion so browser bugs show up in kernel logs
+  app.post('/api/kernel/logs/client', async (c) => {
+    const raw = await c.req.json().catch(() => null);
+    if (!raw || typeof raw !== 'object') {
+      return c.json({ error: 'Invalid JSON payload' }, 400);
+    }
+    const items = Array.isArray((raw as { entries?: unknown }).entries)
+      ? (raw as { entries: unknown[] }).entries.slice(0, 20)
+      : [raw];
+    const accepted = items.length;
+    for (const item of items) {
+      if (!item || typeof item !== 'object') continue;
+      const e = item as Record<string, unknown>;
+      const level = e.level === 'info' || e.level === 'warn' ? e.level : 'error';
+      const pluginId = String(e.pluginId || 'browser').slice(0, 64);
+      const message = String(e.message || 'Unknown client error').slice(0, 2000);
+      const stack = e.stack ? String(e.stack).slice(0, 4000) : undefined;
+      const url = e.url ? String(e.url).slice(0, 500) : undefined;
+      const requestId = e.requestId ? String(e.requestId).slice(0, 64) : undefined;
+      const status = typeof e.status === 'number' ? e.status : undefined;
+      const method = e.method ? String(e.method).slice(0, 12) : undefined;
+      kernel.logEvent({
+        level,
+        pluginId,
+        source: 'client',
+        message,
+        stack,
+        url,
+        requestId,
+        status,
+        method,
+        meta: e.meta && typeof e.meta === 'object' ? (e.meta as Record<string, unknown>) : undefined,
+      });
+    }
+    return c.json({ ok: true, accepted });
+  });
+
+  // --- First-run Space Setup Wizard ---
+  const SETUP_PRESETS = [
+    {
+      id: 'minimal',
+      name: 'Minimal Core',
+      description: 'Start with only essential kernel, identity, and marketplace so you build everything yourself.',
+      uiShell: 'ui-classic',
+      enablePlugins: ['storage-postgres', 'storage-redis', 'protocol-identity', 'protocol-roles', 'plugin-marketplace', 'ui-classic'],
+    },
+    {
+      id: 'docs',
+      name: 'Docs & Knowledge Base',
+      description: 'Pages, spaces, Markdown/Mermaid/PlantUML renderers, and the Notion-inspired shell.',
+      uiShell: 'ui-notion',
+      enablePlugins: [
+        'storage-postgres', 'storage-redis', 'storage-blob',
+        'protocol-events', 'protocol-identity', 'protocol-roles', 'protocol-spaces', 'protocol-content', 'protocol-renderer',
+        'renderer-markdown', 'renderer-mermaid', 'renderer-plantuml',
+        'plugin-pages', 'plugin-marketplace', 'ui-notion',
+      ],
+    },
+    {
+      id: 'full',
+      name: 'Engineering & AI Hub',
+      description: 'All bundled core plugins enabled: MCP server, all renderers, pages, spaces, admin users, and all UI shells.',
+      uiShell: 'ui-notion',
+      enablePlugins: [
+        'storage-postgres', 'storage-redis', 'storage-blob',
+        'protocol-events', 'protocol-identity', 'protocol-roles', 'protocol-spaces', 'protocol-content', 'protocol-renderer', 'protocol-mcp',
+        'renderer-markdown', 'renderer-mermaid', 'renderer-plantuml', 'renderer-csv', 'renderer-html', 'renderer-media',
+        'plugin-pages', 'plugin-marketplace', 'plugin-admin-users',
+        'ui-classic', 'ui-notion', 'ui-puml-plain',
+      ],
+    },
+  ];
+
+  app.get('/api/kernel/setup', async (c) => {
+    const auth = await authorize(c, 'plugins.read');
+    if (!auth.ok) return auth.response;
+    const plugins = kernel.listPlugins();
+    return c.json({
+      setup: kernel.getSetupState(),
+      presets: SETUP_PRESETS,
+      plugins: plugins.map((p) => ({
+        id: p.id,
+        name: p.manifest.name,
+        description: p.manifest.description,
+        category: p.manifest.category,
+        source: p.source,
+        core: Boolean(p.manifest.core || p.source === 'stdlib'),
+        system: Boolean(p.manifest.system),
+        enabled: p.enabled,
+        status: p.status,
+      })),
+    });
+  });
+
+  app.post('/api/kernel/setup/complete', async (c) => {
+    const auth = await authorize(c, 'plugins.write');
+    if (!auth.ok) return auth.response;
+    try {
+      const body = (await c.req.json().catch(() => ({}))) as {
+        preset?: string;
+        enablePlugins?: string[];
+        disablePlugins?: string[];
+        uiShell?: string;
+        setupPluginId?: string | null;
+      };
+      const presetObj = SETUP_PRESETS.find((p) => p.id === body.preset);
+      const enablePlugins = Array.isArray(body.enablePlugins)
+        ? body.enablePlugins
+        : presetObj?.enablePlugins ?? [];
+      const result = await kernel.completeSetup({
+        preset: body.preset ?? (presetObj ? presetObj.id : 'custom'),
+        enablePlugins,
+        disablePlugins: Array.isArray(body.disablePlugins) ? body.disablePlugins : [],
+        uiShell: body.uiShell ?? presetObj?.uiShell,
+        setupPluginId: body.setupPluginId ?? null,
+      });
+      return c.json({ ok: true, ...result });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
   });
 
   app.get('/api/kernel/marketplace', async (c) => {
@@ -307,9 +484,14 @@ export function createKernelHttpApp(kernel: LibreCollabKernel, publicDir: string
     const auth = await authorize(c, 'plugins.write');
     if (!auth.ok) return auth.response;
     try {
-      const body = (await c.req.json()) as { id?: string; url?: string };
+      const body = (await c.req.json()) as { id?: string; url?: string } & InstallUrlOptions;
       const plugin = body.url
-        ? await kernel.installFromUrl(body.url)
+        ? await kernel.installFromUrl(body.url, {
+            ref: body.ref,
+            path: body.path,
+            expectedSha256: body.expectedSha256,
+            allowUnpinned: body.allowUnpinned,
+          })
         : body.id
           ? await kernel.installFromMarketplace(body.id)
           : (() => {
@@ -423,6 +605,8 @@ export function createKernelHttpApp(kernel: LibreCollabKernel, publicDir: string
 
   app.get('/shell.css', () => serveStaticFile(publicDir, 'shell.css'));
   app.get('/shell.js', () => serveStaticFile(publicDir, 'shell.js'));
+  app.get('/ux.js', () => serveStaticFile(publicDir, 'ux.js'));
+  app.get('/editor.js', () => serveStaticFile(publicDir, 'editor.js'));
   app.get('/favicon.svg', () => serveStaticFile(publicDir, 'favicon.svg'));
 
   // --- Dynamic plugin-mounted routes (/mcp, /api/*, /p/*, etc.) + SPA fallback ---

@@ -1160,7 +1160,7 @@ async function run() {
   await authenticate();
   await ensureMarketplacePlugins();
 
-  const { json: listData } = await apiFetch('/api/content');
+  const { json: listData } = await apiFetch('/api/content?workspace=experimenting');
   const byRef = new Map();
   for (const it of listData.items || []) {
     byRef.set(`${it.space}/${it.slug}`, it);
@@ -1185,6 +1185,7 @@ async function run() {
       const { json } = await apiFetch('/api/content', {
         method: 'POST',
         body: JSON.stringify({
+          workspaceId: 'experimenting',
           space: def.space,
           slug: def.slug,
           title: def.title,

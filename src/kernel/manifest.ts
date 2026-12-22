@@ -69,6 +69,8 @@ export const PluginManifestSchema = z.object({
   defaultConfig: z.record(z.string(), z.unknown()).optional(),
   tags: z.array(z.string().max(40)).max(20).optional(),
   system: z.boolean().optional(),
+  core: z.boolean().optional(),
+  defaultEnabled: z.boolean().optional(),
 });
 
 export function parseManifest(input: unknown): PluginManifest {

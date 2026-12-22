@@ -9,13 +9,16 @@ import {
   resolvePluginGraph,
 } from './graph.js';
 import { assertValidPluginId, parseManifest } from './manifest.js';
+import { resolvePluginSourceUrl, verifyBundleSha256 } from './plugin-source.js';
 import { PluginRegistry, type StoredPlugin } from './registry.js';
 import type {
   AuthGuard,
   CapabilityInfo,
   DependencyGraph,
+  InstallUrlOptions,
   KernelApi,
   KernelLogEntry,
+  KernelSetupState,
   MarketplaceCatalogEntry,
   PluginFiles,
   PluginHostHandle,
@@ -43,6 +46,7 @@ export interface KernelOptions {
   compiledDir?: string;
   publicUrl?: string;
   env?: Record<string, string | undefined>;
+  enableAllStdlib?: boolean;
 }
 
 export class LibreCollabKernel implements KernelApi {
@@ -73,10 +77,15 @@ export class LibreCollabKernel implements KernelApi {
     this.dataDir = path.resolve(options.dataDir);
     this.publicUrl = (options.publicUrl ?? 'http://localhost:3000').replace(/\/+$/, '');
     this.env = options.env ?? process.env;
+    const enableAllStdlib =
+      options.enableAllStdlib !== undefined
+        ? options.enableAllStdlib
+        : this.env.ENABLE_ALL_STDLIB === 'true' || this.env.ENABLE_ALL_STDLIB === '1';
     this.registry = new PluginRegistry(
       this.dataDir,
       path.resolve(options.stdlibDir),
       path.resolve(options.marketplacePath),
+      { enableAllStdlib },
     );
     const compiledDir = options.compiledDir ?? path.join(process.cwd(), '.lc-compiled');
     this.compiler = new PluginCompiler(compiledDir);
@@ -92,20 +101,75 @@ export class LibreCollabKernel implements KernelApi {
   }
 
   private appendLog(level: 'info' | 'warn' | 'error', pluginId: string, message: string): void {
+    this.logEvent({ level, pluginId, message, source: pluginId === 'http' ? 'http' : 'server' });
+  }
+
+  logEvent(input: Omit<KernelLogEntry, 'ts'>): void {
     const entry: KernelLogEntry = {
       ts: new Date().toISOString(),
-      level,
-      pluginId,
-      message,
+      ...input,
     };
     this.logs.push(entry);
-    if (this.logs.length > 500) {
-      this.logs.splice(0, this.logs.length - 500);
+    if (this.logs.length > 1000) {
+      this.logs.splice(0, this.logs.length - 1000);
     }
-    const prefix = `[librecollab:${pluginId}]`;
-    if (level === 'error') console.error(prefix, message);
-    else if (level === 'warn') console.warn(prefix, message);
-    else console.log(prefix, message);
+    const reqTag = entry.requestId ? ` req=${entry.requestId}` : '';
+    const srcTag = entry.source && entry.source !== 'server' ? ` [${entry.source}]` : '';
+    const prefix = `[librecollab:${entry.pluginId}]${srcTag}${reqTag}`;
+    const line = entry.stack ? `${entry.message}\n${entry.stack}` : entry.message;
+    if (entry.level === 'error') console.error(prefix, line);
+    else if (entry.level === 'warn') console.warn(prefix, line);
+    else console.log(prefix, line);
+  }
+
+  getSetupState(): KernelSetupState {
+    return this.registry.getSetupState();
+  }
+
+  async completeSetup(input: {
+    preset?: string;
+    enablePlugins?: string[];
+    disablePlugins?: string[];
+    uiShell?: string;
+    setupPluginId?: string | null;
+  }): Promise<{ setup: KernelSetupState; enabled: string[]; disabled: string[] }> {
+    return this.runExclusive(async () => {
+      const enabled: string[] = [];
+      const disabled: string[] = [];
+      for (const id of input.enablePlugins ?? []) {
+        if (this.storedCache.has(id)) {
+          await this.registry.setEnabled(id, true);
+          enabled.push(id);
+        }
+      }
+      for (const id of input.disablePlugins ?? []) {
+        const stored = this.storedCache.get(id);
+        if (stored && !stored.manifest.system) {
+          await this.registry.setEnabled(id, false);
+          disabled.push(id);
+        }
+      }
+      if (input.uiShell && this.storedCache.has(input.uiShell)) {
+        await this.registry.setEnabled(input.uiShell, true);
+        await this.registry.setBinding('ui.shell', input.uiShell);
+        if (!enabled.includes(input.uiShell)) enabled.push(input.uiShell);
+      }
+      await this.refreshStoredCache();
+      await this.reconcileAll();
+      const setup = await this.registry.setSetupState({
+        completed: true,
+        preset: input.preset ?? 'custom',
+        setupPluginId: input.setupPluginId ?? null,
+        completedAt: new Date().toISOString(),
+      });
+      this.logEvent({
+        level: 'info',
+        pluginId: 'kernel',
+        source: 'server',
+        message: `Setup completed (preset=${setup.preset}, enabled=${enabled.length}, uiShell=${input.uiShell ?? 'auto'})`,
+      });
+      return { setup, enabled, disabled };
+    });
   }
 
   async start(): Promise<void> {
@@ -1120,16 +1184,29 @@ export class LibreCollabKernel implements KernelApi {
     });
   }
 
-  async installFromUrl(url: string): Promise<PluginRecord> {
-    const parsedUrl = new URL(url);
-    if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
-      throw new Error('Only http/https plugin bundle URLs are supported');
+  async installFromUrl(url: string, options: InstallUrlOptions = {}): Promise<PluginRecord> {
+    const resolved = resolvePluginSourceUrl(url, options);
+    for (const warning of resolved.warnings) {
+      this.logEvent({
+        level: 'warn',
+        pluginId: 'kernel',
+        source: 'server',
+        message: `Plugin install warning (${resolved.rawInput}): ${warning}`,
+      });
     }
-    const res = await fetch(parsedUrl.toString());
+    this.logEvent({
+      level: 'info',
+      pluginId: 'kernel',
+      source: 'server',
+      message: `Fetching plugin bundle from ${resolved.fetchUrl}${resolved.ref ? ` (ref=${resolved.ref}, kind=${resolved.refKind})` : ''}`,
+    });
+    const res = await fetch(resolved.fetchUrl);
     if (!res.ok) {
-      throw new Error(`Failed to fetch plugin bundle (${res.status} ${res.statusText})`);
+      throw new Error(`Failed to fetch plugin bundle (${res.status} ${res.statusText}) from ${resolved.fetchUrl}`);
     }
-    const bundle = (await res.json()) as {
+    const rawText = await res.text();
+    const actualSha256 = verifyBundleSha256(rawText, resolved.expectedSha256);
+    const bundle = JSON.parse(rawText) as {
       manifest: unknown;
       server?: string;
       client?: string;
@@ -1137,6 +1214,12 @@ export class LibreCollabKernel implements KernelApi {
       extra?: Record<string, string>;
     };
     const manifest = parseManifest(bundle.manifest);
+    this.logEvent({
+      level: 'info',
+      pluginId: manifest.id,
+      source: 'server',
+      message: `Verified plugin bundle ${manifest.id}@${manifest.version} (sha256=${actualSha256.slice(0, 12)}..., source=${resolved.kind})`,
+    });
     if (this.storedCache.has(manifest.id)) {
       return this.updatePlugin(manifest.id, {
         manifest,
@@ -1154,12 +1237,34 @@ export class LibreCollabKernel implements KernelApi {
       clientStyles: bundle.clientStyles,
       extra: bundle.extra,
       enabled: true,
-      source: 'marketplace',
+      source: resolved.kind === 'github' ? 'custom' : 'marketplace',
     });
   }
 
-  getLogs(limit = 100): KernelLogEntry[] {
-    return this.logs.slice(-Math.max(1, Math.min(500, limit)));
+  getLogs(
+    limit = 100,
+    filter?: { level?: string; pluginId?: string; source?: string; q?: string },
+  ): KernelLogEntry[] {
+    let entries = this.logs;
+    if (filter) {
+      const q = filter.q?.trim().toLowerCase();
+      entries = entries.filter((e) => {
+        if (filter.level && e.level !== filter.level) return false;
+        if (filter.pluginId && e.pluginId !== filter.pluginId) return false;
+        if (filter.source && (e.source ?? 'server') !== filter.source) return false;
+        if (
+          q &&
+          !e.message.toLowerCase().includes(q) &&
+          !e.pluginId.toLowerCase().includes(q) &&
+          !(e.requestId ?? '').toLowerCase().includes(q) &&
+          !(e.url ?? '').toLowerCase().includes(q)
+        ) {
+          return false;
+        }
+        return true;
+      });
+    }
+    return entries.slice(-Math.max(1, Math.min(1000, limit)));
   }
 }
 
