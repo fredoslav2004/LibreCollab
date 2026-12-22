@@ -1,0 +1,26 @@
+{
+  "id": "renderer-media",
+  "name": "Rich Media & Video Player",
+  "version": "1.0.0",
+  "description": "Renders text/vnd.librecollab.media+json, video/mp4, and fenced media/video blocks with self-hosted HTML5 video, audio, image galleries, and privacy-enhanced embeds.",
+  "category": "renderer",
+  "author": "LibreCollab",
+  "license": "MIT",
+  "provides": [
+    {
+      "capability": "renderer.media",
+      "version": "1.0.0",
+      "description": "Video, audio, gallery, and embed renderer"
+    }
+  ],
+  "requires": [
+    {
+      "capability": "protocol.renderer",
+      "range": "^1.0.0"
+    }
+  ],
+  "optionalRequires": [],
+  "server": "server.ts",
+  "client": "client.ts",
+  "tags": ["video", "audio", "media", "gallery", "renderer"]
+}

@@ -15,6 +15,15 @@ const MIME_MAP: Record<string, string> = {
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.avif': 'image/avif',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.ogg': 'video/ogg',
+  '.m4v': 'video/mp4',
+  '.mov': 'video/quicktime',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
   '.woff2': 'font/woff2',
   '.map': 'application/json; charset=utf-8',
   '.txt': 'text/plain; charset=utf-8',
@@ -68,6 +77,9 @@ export function createKernelHttpApp(kernel: LibreCollabKernel, publicDir: string
     const principal = guard ? await guard.authenticate(c.req.raw) : null;
     const setupNeeded = guard?.isSetupNeeded ? await guard.isSetupNeeded() : false;
     const plugins = kernel.listPlugins();
+    const uiShell = kernel.getActiveUiShell();
+    const uiModules = kernel.getUiModules();
+    const uiTrial = kernel.getUiTrial();
 
     return c.json({
       name: 'LibreCollab',
@@ -76,8 +88,15 @@ export function createKernelHttpApp(kernel: LibreCollabKernel, publicDir: string
       authRequired: Boolean(guard),
       setupNeeded,
       principal,
+      uiShell,
+      uiModules,
+      uiTrial,
       clientPlugins: plugins
-        .filter((p) => p.status === 'active' && (p.hasClient || p.hasStyles))
+        .filter((p) => {
+          if (p.status !== 'active' || (!p.hasClient && !p.hasStyles)) return false;
+          const isUiShell = p.manifest.provides.some((cap) => cap.capability === 'ui.shell');
+          return !isUiShell || p.id === uiShell?.id;
+        })
         .map((p) => ({
           id: p.id,
           name: p.manifest.name,
@@ -200,6 +219,71 @@ export function createKernelHttpApp(kernel: LibreCollabKernel, publicDir: string
     }
   });
 
+  // --- Selectable standalone UI shell endpoints (with 15s confirm-or-revert lease) ---
+  app.get('/api/kernel/ui', async (c) => {
+    const auth = await authorize(c, 'plugins.read');
+    if (!auth.ok) return auth.response;
+    const uiShell = kernel.getActiveUiShell();
+    return c.json({
+      activePluginId: uiShell?.id ?? null,
+      uiShell,
+      uiModules: kernel.getUiModules(),
+      trial: kernel.getUiTrial(),
+      bindings: kernel.getBindings(),
+    });
+  });
+
+  app.post('/api/kernel/ui/preview', async (c) => {
+    const auth = await authorize(c, 'plugins.write');
+    if (!auth.ok) return auth.response;
+    try {
+      const body = (await c.req.json()) as { pluginId: string; ttlSeconds?: number };
+      if (!body?.pluginId) return c.json({ error: 'pluginId is required' }, 400);
+      const trial = await kernel.previewUi(body.pluginId, body.ttlSeconds ?? 15);
+      const uiShell = kernel.getActiveUiShell();
+      return c.json({
+        trial,
+        activePluginId: uiShell?.id ?? null,
+        uiShell,
+        uiModules: kernel.getUiModules(),
+      });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.post('/api/kernel/ui/confirm', async (c) => {
+    const auth = await authorize(c, 'plugins.write');
+    if (!auth.ok) return auth.response;
+    try {
+      const result = await kernel.confirmUi();
+      return c.json({
+        activePluginId: result.activePluginId,
+        uiShell: kernel.getActiveUiShell(),
+        trial: null,
+        uiModules: kernel.getUiModules(),
+      });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.post('/api/kernel/ui/revert', async (c) => {
+    const auth = await authorize(c, 'plugins.write');
+    if (!auth.ok) return auth.response;
+    try {
+      const result = await kernel.revertUi('manual');
+      return c.json({
+        activePluginId: result.activePluginId,
+        uiShell: kernel.getActiveUiShell(),
+        trial: null,
+        uiModules: kernel.getUiModules(),
+      });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
   app.get('/api/kernel/graph', async (c) => {
     const auth = await authorize(c, 'plugins.read');
     if (!auth.ok) return auth.response;
@@ -268,15 +352,62 @@ export function createKernelHttpApp(kernel: LibreCollabKernel, publicDir: string
 
   app.get('/assets/plugins/:id/files/*', async (c) => {
     const id = c.req.param('id');
-    const rel = c.req.path.replace(`/assets/plugins/${id}/files/`, '');
+    const prefix = `/assets/plugins/${id}/files/`;
+    if (!c.req.path.startsWith(prefix)) return c.text('Not found', 404);
+    let rel: string;
+    try {
+      rel = `files/${decodeURIComponent(c.req.path.slice(prefix.length))}`;
+    } catch {
+      return c.text('Invalid path', 400);
+    }
     try {
       const file = await kernel.registry.readStaticFile(id, rel);
       if (!file) return c.text('Not found', 404);
       const ext = path.extname(file.fullPath).toLowerCase();
+      const mime = MIME_MAP[ext] ?? 'application/octet-stream';
+      const total = file.content.byteLength;
+      const rangeHeader = c.req.header('range');
+      if (rangeHeader && /^bytes=/i.test(rangeHeader)) {
+        const match = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
+        if (!match) {
+          return new Response('Invalid Range', {
+            status: 416,
+            headers: { 'Content-Range': `bytes */${total}` },
+          });
+        }
+        let start = match[1] ? Number.parseInt(match[1], 10) : 0;
+        let end = match[2] ? Number.parseInt(match[2], 10) : total - 1;
+        if (!match[1] && match[2]) {
+          // suffix range bytes=-N
+          const suffixLen = Number.parseInt(match[2], 10);
+          start = Math.max(0, total - suffixLen);
+          end = total - 1;
+        }
+        if (Number.isNaN(start) || Number.isNaN(end) || start < 0 || start >= total || end < start) {
+          return new Response('Range Not Satisfiable', {
+            status: 416,
+            headers: { 'Content-Range': `bytes */${total}` },
+          });
+        }
+        end = Math.min(end, total - 1);
+        const chunk = file.content.subarray(start, end + 1);
+        return new Response(new Uint8Array(chunk), {
+          status: 206,
+          headers: {
+            'Content-Type': mime,
+            'Content-Range': `bytes ${start}-${end}/${total}`,
+            'Accept-Ranges': 'bytes',
+            'Content-Length': String(chunk.byteLength),
+            'Cache-Control': 'no-store',
+          },
+        });
+      }
       return new Response(new Uint8Array(file.content), {
         status: 200,
         headers: {
-          'Content-Type': MIME_MAP[ext] ?? 'application/octet-stream',
+          'Content-Type': mime,
+          'Accept-Ranges': 'bytes',
+          'Content-Length': String(total),
           'Cache-Control': 'no-store',
         },
       });

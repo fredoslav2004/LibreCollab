@@ -14,6 +14,7 @@ test.describe('Marketplace & Plugins', () => {
 
     // 1. Installed
     await expect(page.locator('.lc-tab[data-tab="installed"]')).toHaveAttribute('aria-selected', 'true');
+    await page.waitForSelector('#mp-body .lc-actions-group');
     const wrapChecks = await page.evaluate(() => {
       const rows = [...document.querySelectorAll('.lc-actions-group')];
       return rows.map((grp) => {

@@ -1,19 +1,7 @@
-const ICONS = {
-  file: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>',
-  grid: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>',
-  plug: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a6 6 0 0 1-12 0V8z"/></svg>',
-  shield: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
-  spark: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z"/></svg>',
-};
-
-const appEl = document.getElementById('lc-app');
+const uiRootEl = document.getElementById('lc-ui-root');
 const authEl = document.getElementById('lc-auth');
-const navEl = document.getElementById('lc-nav');
-const mainEl = document.getElementById('lc-main');
-const statusEl = document.getElementById('lc-status');
-const topLeftEl = document.getElementById('lc-topbar-left');
-const topRightEl = document.getElementById('lc-topbar-right');
 const toastsEl = document.getElementById('lc-toasts');
+const watchdogHostEl = document.getElementById('lc-watchdog-host');
 const colorSchemeMeta = document.querySelector('meta[name="color-scheme"]');
 const darkMedia = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 
@@ -21,12 +9,244 @@ let bootstrapData = null;
 let navItems = [];
 let renderers = new Map();
 let blockRenderers = new Map();
-let activeNavId = null;
-let activeCleanup = null;
 let eventSource = null;
 const eventHandlers = new Map();
 const loadedStyles = new Map();
+let activeUiStyleLink = null;
+let activeUiId = null;
+let activeUiRevision = null;
+let activeShellCleanup = null;
+let activeNavigator = null;
+let watchdogInterval = null;
+let watchdogReverting = false;
+let watchdogLastAnnouncedTrial = null;
 
+// --- Shadow DOM watchdog bar (isolated from SPA CSS so broken UIs cannot hide Revert) ---
+const watchdogShadow = watchdogHostEl.attachShadow({ mode: 'open' });
+watchdogShadow.innerHTML = `
+  <style>
+    :host {
+      all: initial;
+      position: fixed;
+      left: 50%;
+      bottom: 20px;
+      transform: translateX(-50%);
+      z-index: 2147483647;
+      pointer-events: none;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      max-width: calc(100vw - 24px);
+      width: max-content;
+    }
+    .wd-bar[hidden] { display: none !important; }
+    .wd-bar {
+      pointer-events: auto;
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+      background: #14171d;
+      color: #f4f6f9;
+      border: 1px solid #f0b849;
+      border-radius: 10px;
+      padding: 11px 14px 14px;
+      box-shadow: 0 12px 34px rgba(0, 0, 0, 0.45);
+      overflow: hidden;
+      font-size: 13px;
+      line-height: 1.35;
+    }
+    .wd-copy {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 190px;
+    }
+    .wd-title {
+      font-weight: 650;
+      color: #ffffff;
+    }
+    .wd-sub {
+      color: #c7d0dc;
+      font-size: 12px;
+    }
+    .wd-count {
+      font-family: ui-monospace, Menlo, Consolas, monospace;
+      font-weight: 700;
+      color: #f0b849;
+    }
+    .wd-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    button {
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 6px;
+      border: 1px solid #3c4657;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    button:focus-visible {
+      outline: 2px solid #f0b849;
+      outline-offset: 2px;
+    }
+    button:disabled { opacity: 0.6; cursor: wait; }
+    .wd-keep {
+      background: #f0b849;
+      color: #14171d;
+      border-color: #f0b849;
+    }
+    .wd-keep:hover:not(:disabled) { filter: brightness(1.06); }
+    .wd-revert {
+      background: #232833;
+      color: #f4f6f9;
+      border-color: #4b5568;
+    }
+    .wd-revert:hover:not(:disabled) { background: #303746; }
+    .wd-track {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 3px;
+      background: rgba(255, 255, 255, 0.12);
+    }
+    .wd-fill {
+      height: 100%;
+      width: 100%;
+      background: #f0b849;
+      transform-origin: left center;
+      transition: width 180ms linear;
+    }
+    .wd-sr {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    @media (max-width: 520px) {
+      :host { bottom: 12px; width: calc(100vw - 24px); }
+      .wd-bar { justify-content: space-between; gap: 10px; }
+      .wd-actions { width: 100%; justify-content: flex-end; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .wd-fill { transition: none; }
+    }
+  </style>
+  <div class="wd-bar" id="wd-bar" role="region" aria-label="UI preview confirmation" hidden>
+    <div class="wd-copy">
+      <div class="wd-title" id="wd-title">Previewing UI</div>
+      <div class="wd-sub" id="wd-sub">Confirm or in <span class="wd-count" id="wd-count">15s</span> it will revert.</div>
+    </div>
+    <div class="wd-actions" id="wd-actions">
+      <button type="button" class="wd-revert" id="wd-revert">Revert now</button>
+      <button type="button" class="wd-keep" id="wd-keep">Keep UI</button>
+    </div>
+    <div class="wd-track" aria-hidden="true"><div class="wd-fill" id="wd-fill"></div></div>
+  </div>
+  <div class="wd-sr" aria-live="polite" id="wd-live"></div>
+`;
+
+const wdBar = watchdogShadow.getElementById('wd-bar');
+const wdTitle = watchdogShadow.getElementById('wd-title');
+const wdSub = watchdogShadow.getElementById('wd-sub');
+const wdActions = watchdogShadow.getElementById('wd-actions');
+const wdKeepBtn = watchdogShadow.getElementById('wd-keep');
+const wdRevertBtn = watchdogShadow.getElementById('wd-revert');
+const wdFill = watchdogShadow.getElementById('wd-fill');
+const wdLive = watchdogShadow.getElementById('wd-live');
+
+function announceWatchdog(text) {
+  if (!wdLive) return;
+  wdLive.textContent = '';
+  requestAnimationFrame(() => {
+    wdLive.textContent = text;
+  });
+}
+
+function getUiModuleName(id) {
+  if (!id) return 'default UI';
+  const match = (bootstrapData?.uiModules || []).find((m) => m.id === id);
+  return match ? match.name : id;
+}
+
+function stopWatchdogTimer() {
+  if (watchdogInterval) {
+    clearInterval(watchdogInterval);
+    watchdogInterval = null;
+  }
+}
+
+function syncWatchdog() {
+  const trial = bootstrapData?.uiTrial;
+  const authed = !uiRootEl.hidden;
+  if (!trial || !authed) {
+    stopWatchdogTimer();
+    wdBar.hidden = true;
+    watchdogLastAnnouncedTrial = null;
+    wdKeepBtn.disabled = false;
+    wdRevertBtn.disabled = false;
+    return;
+  }
+
+  const canSwitch = hasPermission('plugins.write');
+  const activeName = getUiModuleName(trial.activePluginId);
+  const prevName = trial.previousPluginId ? getUiModuleName(trial.previousPluginId) : 'default UI';
+  wdTitle.textContent = `Previewing "${activeName}"`;
+  wdActions.hidden = !canSwitch;
+  wdBar.hidden = false;
+
+  const trialKey = `${trial.activePluginId}:${trial.startedAt}`;
+  if (watchdogLastAnnouncedTrial !== trialKey) {
+    watchdogLastAnnouncedTrial = trialKey;
+    announceWatchdog(`Previewing ${activeName}. Confirm within ${trial.ttlSeconds || 15} seconds or it will revert to ${prevName}.`);
+  }
+
+  const updateTick = () => {
+    const t = bootstrapData?.uiTrial;
+    if (!t || uiRootEl.hidden) {
+      stopWatchdogTimer();
+      wdBar.hidden = true;
+      return;
+    }
+    const expiresMs = Date.parse(t.expiresAt);
+    const totalMs = Math.max(1000, (t.ttlSeconds || 15) * 1000);
+    const remainingMs = Math.max(0, expiresMs - Date.now());
+    const remainingSec = Math.ceil(remainingMs / 1000);
+    const pct = Math.max(0, Math.min(100, (remainingMs / totalMs) * 100));
+    wdFill.style.width = `${pct}%`;
+    wdSub.innerHTML = canSwitch
+      ? `Confirm or in <span class="wd-count">${remainingSec}s</span> it will revert to ${esc(prevName)}.`
+      : `Temporary preview — reverting to ${esc(prevName)} in <span class="wd-count">${remainingSec}s</span>.`;
+
+    if (remainingMs <= 0 && !watchdogReverting) {
+      stopWatchdogTimer();
+      if (canSwitch) {
+        void revertUi('timeout');
+      } else {
+        setTimeout(() => void syncFromServerUiChange(), 500);
+      }
+    }
+  };
+
+  stopWatchdogTimer();
+  updateTick();
+  watchdogInterval = setInterval(updateTick, 200);
+}
+
+wdKeepBtn.addEventListener('click', () => {
+  void confirmUi();
+});
+wdRevertBtn.addEventListener('click', () => {
+  void revertUi('manual');
+});
+
+// --- Theme handling ---
 function getSystemTheme() {
   return darkMedia?.matches ? 'dark' : 'light';
 }
@@ -65,14 +285,12 @@ function toggleTheme() {
     // ignore storage errors
   }
   applyTheme(nextStored);
-  renderTopbar();
 }
 
 if (darkMedia) {
   darkMedia.addEventListener('change', () => {
     if (!getStoredTheme()) {
       window.dispatchEvent(new CustomEvent('lc:theme-change', { detail: { theme: getEffectiveTheme() } }));
-      if (!appEl.hidden) renderTopbar();
     }
   });
 }
@@ -80,10 +298,10 @@ if (darkMedia) {
 window.addEventListener('storage', (ev) => {
   if (ev.key === 'lc_theme') {
     applyTheme(getStoredTheme());
-    if (!appEl.hidden) renderTopbar();
   }
 });
 
+// --- Shared helpers ---
 function esc(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
@@ -153,10 +371,13 @@ function connectEvents() {
   try {
     eventSource = new EventSource('/api/events/stream');
     eventSource.onmessage = () => {};
-    for (const topic of ['content:created', 'content:updated', 'content:deleted', 'kernel:reconciled']) {
+    for (const topic of ['content:created', 'content:updated', 'content:deleted', 'kernel:reconciled', 'kernel:ui-changed']) {
       eventSource.addEventListener(topic, (ev) => {
         try {
           const payload = JSON.parse(ev.data);
+          if (topic === 'kernel:ui-changed') {
+            void syncFromServerUiChange(payload);
+          }
           for (const fn of eventHandlers.get(topic) ?? []) fn(payload);
         } catch {
           // ignore
@@ -180,6 +401,269 @@ async function renderContent(mediaType, source, container, item) {
   container.replaceChildren(pre);
 }
 
+// --- UI Shell lifecycle & trial actions ---
+function runShellCleanup() {
+  if (typeof activeShellCleanup === 'function') {
+    try {
+      activeShellCleanup();
+    } catch (err) {
+      console.warn('UI shell cleanup error:', err);
+    }
+    activeShellCleanup = null;
+  }
+  activeNavigator = null;
+}
+
+function swapUiStylesheet(stylesUrl) {
+  return new Promise((resolve) => {
+    const prevLink = activeUiStyleLink;
+    if (!stylesUrl) {
+      if (prevLink) {
+        prevLink.remove();
+        activeUiStyleLink = null;
+      }
+      resolve();
+      return;
+    }
+    if (prevLink && prevLink.getAttribute('href') === stylesUrl) {
+      resolve();
+      return;
+    }
+    const nextLink = document.createElement('link');
+    nextLink.rel = 'stylesheet';
+    nextLink.href = stylesUrl;
+    nextLink.setAttribute('data-lc-ui-style', '1');
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (prevLink && prevLink !== nextLink) prevLink.remove();
+      activeUiStyleLink = nextLink;
+      resolve();
+    };
+    nextLink.addEventListener('load', finish, { once: true });
+    nextLink.addEventListener('error', finish, { once: true });
+    document.head.appendChild(nextLink);
+    setTimeout(finish, 3000);
+  });
+}
+
+function renderRecoveryFallback(err, uiShell) {
+  const msg = err?.message || String(err);
+  const canRevert = Boolean(bootstrapData?.uiTrial) && hasPermission('plugins.write');
+  uiRootEl.innerHTML = `
+    <div class="lc-ui-recovery">
+      <div class="lc-ui-recovery-card">
+        <h1>UI module failed to load</h1>
+        <p class="lc-muted">Plugin <code>${esc(uiShell?.id || 'unknown')}</code> threw an error during mount.</p>
+        <pre class="lc-pre">${esc(msg)}</pre>
+        <div class="lc-btn-group" style="margin-top:14px">
+          ${canRevert ? `<button type="button" class="lc-btn lc-btn-primary" id="lc-recovery-revert">Revert now</button>` : ''}
+          <button type="button" class="lc-btn" id="lc-recovery-reload">Reload page</button>
+        </div>
+      </div>
+    </div>
+  `;
+  uiRootEl.querySelector('#lc-recovery-revert')?.addEventListener('click', () => void revertUi('manual'));
+  uiRootEl.querySelector('#lc-recovery-reload')?.addEventListener('click', () => location.reload());
+}
+
+async function mountActiveUiShell(uiShell, force = false) {
+  if (!uiShell) {
+    runShellCleanup();
+    await swapUiStylesheet(null);
+    activeUiId = null;
+    activeUiRevision = null;
+    document.documentElement.removeAttribute('data-lc-ui');
+    uiRootEl.innerHTML = `
+      <div class="lc-ui-recovery">
+        <div class="lc-ui-recovery-card" style="border-color:var(--border)">
+          <h1>No UI shell plugin active</h1>
+          <p class="lc-muted">Enable a plugin providing <code>ui.shell</code> via API or MCP.</p>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  if (!force && activeUiId === uiShell.id && activeUiRevision === uiShell.revision) {
+    window.dispatchEvent(new CustomEvent('lc:ui-change', { detail: { uiId: uiShell.id, trial: bootstrapData?.uiTrial ?? null } }));
+    return;
+  }
+
+  runShellCleanup();
+  document.documentElement.setAttribute('data-lc-ui', uiShell.id);
+  await swapUiStylesheet(uiShell.stylesUrl);
+  uiRootEl.innerHTML = '';
+
+  try {
+    if (!uiShell.clientUrl) {
+      throw new Error(`UI plugin "${uiShell.id}" has no client bundle`);
+    }
+    const mod = await import(uiShell.clientUrl);
+    const entry = mod.mountShell || mod.mount || mod.default;
+    if (typeof entry !== 'function') {
+      throw new Error(`UI plugin "${uiShell.id}" must export mountShell(root, api)`);
+    }
+    activeUiId = uiShell.id;
+    activeUiRevision = uiShell.revision;
+    const cleanup = await entry(uiRootEl, api);
+    if (typeof cleanup === 'function') activeShellCleanup = cleanup;
+    window.dispatchEvent(new CustomEvent('lc:ui-change', { detail: { uiId: uiShell.id, trial: bootstrapData?.uiTrial ?? null } }));
+  } catch (err) {
+    console.error(`UI shell "${uiShell.id}" failed:`, err);
+    activeUiId = uiShell.id;
+    activeUiRevision = uiShell.revision;
+    renderRecoveryFallback(err, uiShell);
+  }
+}
+
+async function syncFromServerUiChange(payload) {
+  try {
+    const prevUiId = activeUiId;
+    const prevRev = activeUiRevision;
+    bootstrapData = await fetchJson('/api/kernel/bootstrap');
+    const nextShell = bootstrapData.uiShell;
+    if (!uiRootEl.hidden && (nextShell?.id !== prevUiId || nextShell?.revision !== prevRev)) {
+      await mountActiveUiShell(nextShell, true);
+    }
+    syncWatchdog();
+    if (payload?.action === 'reverted' && payload?.reason === 'timeout') {
+      announceWatchdog(`Preview timed out. Reverted to ${getUiModuleName(nextShell?.id)}.`);
+      toast(`UI preview timed out — reverted to ${getUiModuleName(nextShell?.id)}`);
+    }
+    window.dispatchEvent(new CustomEvent('lc:ui-meta', { detail: { uiModules: bootstrapData.uiModules, trial: bootstrapData.uiTrial, uiShell: nextShell } }));
+  } catch {
+    // ignore transient network errors
+  }
+}
+
+async function previewUi(pluginId, ttlSeconds = 15) {
+  const res = await fetchJson('/api/kernel/ui/preview', {
+    method: 'POST',
+    body: JSON.stringify({ pluginId, ttlSeconds }),
+  });
+  bootstrapData = await fetchJson('/api/kernel/bootstrap');
+  await mountActiveUiShell(res.uiShell || bootstrapData.uiShell, true);
+  syncWatchdog();
+  return res;
+}
+
+async function confirmUi() {
+  wdKeepBtn.disabled = true;
+  wdRevertBtn.disabled = true;
+  try {
+    const res = await fetchJson('/api/kernel/ui/confirm', { method: 'POST' });
+    bootstrapData = await fetchJson('/api/kernel/bootstrap');
+    syncWatchdog();
+    announceWatchdog(`Kept ${getUiModuleName(res.activePluginId)}.`);
+    toast(`UI switched permanently to ${getUiModuleName(res.activePluginId)}`);
+    window.dispatchEvent(new CustomEvent('lc:ui-meta', { detail: { uiModules: bootstrapData.uiModules, trial: null, uiShell: bootstrapData.uiShell } }));
+    return res;
+  } catch (err) {
+    toast(err.message, true);
+    throw err;
+  } finally {
+    wdKeepBtn.disabled = false;
+    wdRevertBtn.disabled = false;
+  }
+}
+
+async function revertUi(reason = 'manual') {
+  if (watchdogReverting) return;
+  watchdogReverting = true;
+  wdKeepBtn.disabled = true;
+  wdRevertBtn.disabled = true;
+  try {
+    const res = await fetchJson('/api/kernel/ui/revert', { method: 'POST' });
+    bootstrapData = await fetchJson('/api/kernel/bootstrap');
+    await mountActiveUiShell(res.uiShell || bootstrapData.uiShell, true);
+    syncWatchdog();
+    announceWatchdog(`Reverted to ${getUiModuleName(res.activePluginId)}.`);
+    if (reason === 'timeout') {
+      toast(`UI preview timed out — reverted to ${getUiModuleName(res.activePluginId)}`);
+    } else {
+      toast(`Reverted UI to ${getUiModuleName(res.activePluginId)}`);
+    }
+    window.dispatchEvent(new CustomEvent('lc:ui-meta', { detail: { uiModules: bootstrapData.uiModules, trial: null, uiShell: bootstrapData.uiShell } }));
+    return res;
+  } catch (err) {
+    toast(err.message, true);
+    // Refresh in case server timer already reverted
+    await syncFromServerUiChange();
+  } finally {
+    watchdogReverting = false;
+    wdKeepBtn.disabled = false;
+    wdRevertBtn.disabled = false;
+  }
+}
+
+async function logout() {
+  try {
+    await fetchJson('/api/auth/logout', { method: 'POST' });
+  } finally {
+    disconnectEvents();
+    stopWatchdogTimer();
+    await boot();
+  }
+}
+
+async function loadFeaturePlugins() {
+  bootstrapData = await fetchJson('/api/kernel/bootstrap');
+  navItems = [];
+  renderers = new Map();
+  blockRenderers = new Map();
+
+  const featurePlugins = (bootstrapData.clientPlugins || []).filter(
+    (p) => !(p.provides || []).includes('ui.shell'),
+  );
+
+  for (const [id, link] of loadedStyles.entries()) {
+    if (!featurePlugins.some((p) => p.id === id && p.stylesUrl)) {
+      link.remove();
+      loadedStyles.delete(id);
+    }
+  }
+
+  for (const p of featurePlugins) {
+    if (!p.stylesUrl) continue;
+    let link = loadedStyles.get(p.id);
+    if (!link) {
+      link = document.createElement('link');
+      link.rel = 'stylesheet';
+      document.head.appendChild(link);
+      loadedStyles.set(p.id, link);
+    }
+    if (link.getAttribute('href') !== p.stylesUrl) link.href = p.stylesUrl;
+  }
+
+  for (const p of featurePlugins) {
+    if (!p.clientUrl) continue;
+    try {
+      const mod = await import(p.clientUrl);
+      if (typeof mod.mount === 'function') await mod.mount(api);
+      else if (typeof mod.register === 'function') await mod.register(api);
+      else if (typeof mod.default === 'function') await mod.default(api);
+    } catch (err) {
+      console.error(`Failed loading client plugin "${p.id}":`, err);
+      toast(`Client plugin "${p.id}" failed: ${err.message}`, true);
+    }
+  }
+}
+
+async function reloadShellPlugins(opts = {}) {
+  const prevUiId = activeUiId;
+  const prevUiRev = activeUiRevision;
+  await loadFeaturePlugins();
+  const nextShell = bootstrapData.uiShell;
+  if (opts.remountUi || nextShell?.id !== prevUiId || nextShell?.revision !== prevUiRev) {
+    await mountActiveUiShell(nextShell, Boolean(opts.remountUi));
+  } else {
+    window.dispatchEvent(new CustomEvent('lc:plugins-reloaded', { detail: { navItems: [...navItems], bootstrap: bootstrapData } }));
+  }
+  syncWatchdog();
+}
+
 const api = {
   get principal() {
     return bootstrapData?.principal ?? null;
@@ -190,16 +674,36 @@ const api = {
   get theme() {
     return getEffectiveTheme();
   },
+  get uiId() {
+    return activeUiId;
+  },
+  get uiModules() {
+    return bootstrapData?.uiModules ?? [];
+  },
+  get uiTrial() {
+    return bootstrapData?.uiTrial ?? null;
+  },
   esc,
   toast,
   fetchJson,
   hasPermission,
   setupDialogLightDismiss,
   onEvent,
+  toggleTheme,
+  logout,
+  previewUi,
+  confirmUi,
+  revertUi,
   registerNav(item) {
     if (item.requiresPermission && !hasPermission(item.requiresPermission)) return;
     navItems.push(item);
     navItems.sort((a, b) => (a.order ?? 100) - (b.order ?? 100));
+  },
+  getNavItems() {
+    return [...navItems];
+  },
+  setNavigator(fn) {
+    activeNavigator = typeof fn === 'function' ? fn : null;
   },
   registerRenderer(mediaType, desc) {
     renderers.set(mediaType, desc);
@@ -223,135 +727,26 @@ const api = {
   },
   renderContent,
   navigate(id) {
-    void selectNav(id);
+    if (activeNavigator) activeNavigator(id);
+    else window.dispatchEvent(new CustomEvent('lc:navigate', { detail: { id } }));
   },
-  reloadShellPlugins: loadShellPlugins,
+  reloadShellPlugins,
 };
 
 window.LibreCollab = api;
 
-function runActiveCleanup() {
-  if (typeof activeCleanup === 'function') {
-    try {
-      activeCleanup();
-    } catch {
-      // ignore
-    }
-    activeCleanup = null;
-  }
-}
-
-async function selectNav(id) {
-  const item = navItems.find((n) => n.id === id) || navItems[0];
-  if (!item) {
-    mainEl.innerHTML = `<div class="lc-empty"><h2>No UI plugins enabled</h2><p class="lc-muted">Enable a workspace or marketplace plugin via API or MCP.</p></div>`;
-    return;
-  }
-  runActiveCleanup();
-  activeNavId = item.id;
-  try {
-    localStorage.setItem('lc_last_nav', item.id);
-  } catch {
-    // ignore
-  }
-  renderNav();
-  topLeftEl.textContent = item.label;
-  mainEl.innerHTML = '';
-  try {
-    const cleanup = await item.render(mainEl);
-    if (typeof cleanup === 'function') activeCleanup = cleanup;
-  } catch (err) {
-    mainEl.innerHTML = `<div class="lc-error">${esc(err?.message || String(err))}</div>`;
-  }
-}
-
-function renderNav() {
-  navEl.innerHTML = navItems
-    .map(
-      (n) => `<button type="button" class="lc-nav-item ${n.id === activeNavId ? 'is-active' : ''}" data-nav="${esc(n.id)}" ${n.id === activeNavId ? 'aria-current="page"' : ''}>
-        <span>${ICONS[n.icon] || ICONS.spark}</span>
-        <span>${esc(n.label)}</span>
-      </button>`,
-    )
-    .join('');
-  navEl.querySelectorAll('[data-nav]').forEach((btn) => {
-    btn.addEventListener('click', () => void selectNav(btn.getAttribute('data-nav')));
-  });
-}
-
-function renderTopbar() {
-  const p = bootstrapData?.principal;
-  const effective = getEffectiveTheme();
-  const nextLabel = effective === 'dark' ? 'Light' : 'Dark';
-  topRightEl.innerHTML = `
-    <button type="button" class="lc-btn lc-btn-sm" id="lc-theme-btn" title="Switch to ${nextLabel.toLowerCase()} theme" aria-label="Switch to ${nextLabel.toLowerCase()} theme">${nextLabel}</button>
-    ${p ? `<span class="lc-muted">${esc(p.name || p.email)}</span><button type="button" class="lc-btn lc-btn-sm" id="lc-logout-btn">Sign out</button>` : ''}
-  `;
-  topRightEl.querySelector('#lc-theme-btn')?.addEventListener('click', toggleTheme);
-  topRightEl.querySelector('#lc-logout-btn')?.addEventListener('click', async () => {
-    try {
-      await fetchJson('/api/auth/logout', { method: 'POST' });
-    } finally {
-      disconnectEvents();
-      await boot();
-    }
-  });
-}
-
-async function loadShellPlugins() {
-  bootstrapData = await fetchJson('/api/kernel/bootstrap');
-  navItems = [];
-  renderers = new Map();
-  blockRenderers = new Map();
-
-  for (const [id, link] of loadedStyles.entries()) {
-    if (!bootstrapData.clientPlugins.some((p) => p.id === id && p.stylesUrl)) {
-      link.remove();
-      loadedStyles.delete(id);
-    }
-  }
-
-  for (const p of bootstrapData.clientPlugins) {
-    if (!p.stylesUrl) continue;
-    let link = loadedStyles.get(p.id);
-    if (!link) {
-      link = document.createElement('link');
-      link.rel = 'stylesheet';
-      document.head.appendChild(link);
-      loadedStyles.set(p.id, link);
-    }
-    if (link.getAttribute('href') !== p.stylesUrl) link.href = p.stylesUrl;
-  }
-
-  for (const p of bootstrapData.clientPlugins) {
-    if (!p.clientUrl) continue;
-    try {
-      const mod = await import(p.clientUrl);
-      if (typeof mod.mount === 'function') await mod.mount(api);
-      else if (typeof mod.register === 'function') await mod.register(api);
-      else if (typeof mod.default === 'function') await mod.default(api);
-    } catch (err) {
-      console.error(`Failed loading client plugin "${p.id}":`, err);
-      toast(`Client plugin "${p.id}" failed: ${err.message}`, true);
-    }
-  }
-
-  statusEl.textContent = `${bootstrapData.capabilities.length} capabilities · ${bootstrapData.clientPlugins.length} UI modules`;
-  renderTopbar();
-  renderNav();
-}
-
 function showAuth(setupNeeded) {
   disconnectEvents();
-  runActiveCleanup();
+  runShellCleanup();
+  stopWatchdogTimer();
+  wdBar.hidden = true;
+  activeUiId = null;
+  activeUiRevision = null;
   navItems = [];
-  activeNavId = null;
-  navEl.innerHTML = '';
-  mainEl.innerHTML = '';
-  topLeftEl.textContent = '';
-  topRightEl.innerHTML = '';
-  statusEl.textContent = '';
-  appEl.hidden = true;
+  uiRootEl.innerHTML = '';
+  uiRootEl.hidden = true;
+  void swapUiStylesheet(null);
+  document.documentElement.removeAttribute('data-lc-ui');
   authEl.hidden = false;
   authEl.innerHTML = `
     <div class="lc-auth-card">
@@ -398,16 +793,11 @@ async function boot() {
   }
   authEl.hidden = true;
   authEl.innerHTML = '';
-  appEl.hidden = false;
-  await loadShellPlugins();
+  uiRootEl.hidden = false;
+  await loadFeaturePlugins();
+  await mountActiveUiShell(bootstrapData.uiShell, true);
   connectEvents();
-  let preferred = null;
-  try {
-    preferred = localStorage.getItem('lc_last_nav');
-  } catch {
-    // ignore
-  }
-  await selectNav(preferred || navItems[0]?.id);
+  syncWatchdog();
 }
 
 void boot();

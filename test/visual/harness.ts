@@ -15,7 +15,10 @@ async function readPluginDir(dirName: string) {
   const manifest = JSON.parse(await fs.readFile(path.join(dir, 'manifest.json'), 'utf8'));
   const server = manifest.server ? await fs.readFile(path.join(dir, manifest.server), 'utf8') : undefined;
   const client = manifest.client ? await fs.readFile(path.join(dir, manifest.client), 'utf8') : undefined;
-  return { manifest, server, client };
+  const clientStyles = manifest.clientStyles
+    ? await fs.readFile(path.join(dir, manifest.clientStyles), 'utf8')
+    : undefined;
+  return { manifest, server, client, clientStyles };
 }
 
 const DEFAULT_ROLES = [
@@ -633,9 +636,17 @@ async function start() {
           for (const it of st.items.values()) map.set(it.space, (map.get(it.space) || 0) + 1);
           return [...map.entries()].map(([space, count]) => ({ space, count })).sort((a, b) => a.space.localeCompare(b.space));
         };
+        const toSlug = (raw) =>
+          String(raw || '')
+            .toLowerCase()
+            .trim()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-+|-+$/g, '')
+            .slice(0, 80) || crypto.randomUUID().slice(0, 8);
         const service = {
           list: async (filter) => [...st.items.values()].filter((it) => {
             if (filter?.space && it.space !== filter.space) return false;
+            if (filter?.mediaType && it.mediaType !== filter.mediaType) return false;
             if (filter?.search) {
               const q = filter.search.toLowerCase();
               return it.title.toLowerCase().includes(q) || it.slug.toLowerCase().includes(q) || String(it.bodyText || '').toLowerCase().includes(q);
@@ -643,23 +654,36 @@ async function start() {
             return true;
           }).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
           listSpaces: async () => listSpaces(),
-          get: async (id) => st.items.get(id) || null,
+          get: async (idOrRef) => {
+            if (st.items.has(idOrRef)) return st.items.get(idOrRef);
+            if (String(idOrRef).includes('/')) {
+              const [sp, sl] = String(idOrRef).split('/', 2);
+              for (const it of st.items.values()) {
+                if (it.space === sp && it.slug === sl) return it;
+              }
+            }
+            return null;
+          },
           create: async (input) => {
             const id = 'item-' + crypto.randomUUID().slice(0, 8);
             const now = new Date().toISOString();
-            const item = { id, space: input.space || 'general', slug: String(input.title || id).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''), title: input.title, mediaType: input.mediaType || 'text/plain', bodyText: input.bodyText ?? '', blobId: null, metadata: {}, version: 1, createdBy: input.actor || 'system', updatedBy: input.actor || 'system', createdAt: now, updatedAt: now };
+            const space = String(input.space || 'general').trim().toLowerCase();
+            const slug = toSlug(input.slug || input.title || id);
+            const metadata = input.metadata && typeof input.metadata === 'object' ? input.metadata : {};
+            const item = { id, space, slug, title: input.title, mediaType: input.mediaType || 'text/plain', bodyText: input.bodyText ?? '', blobId: null, metadata, version: 1, createdBy: input.actor || 'system', updatedBy: input.actor || 'system', createdAt: now, updatedAt: now };
             st.items.set(id, item);
-            st.revisions.set(id, [{ id: id + '-rev-1', itemId: id, version: 1, title: item.title, mediaType: item.mediaType, bodyText: item.bodyText, author: item.createdBy, note: 'Created', createdAt: now }]);
+            st.revisions.set(id, [{ id: id + '-rev-1', itemId: id, version: 1, title: item.title, mediaType: item.mediaType, bodyText: item.bodyText, metadata, author: item.createdBy, note: input.note || 'Created', createdAt: now }]);
             return item;
           },
           update: async (id, input) => {
             const cur = st.items.get(id);
             if (!cur) throw new Error('Not found');
             const now = new Date().toISOString();
-            const next = { ...cur, title: input.title ?? cur.title, mediaType: input.mediaType ?? cur.mediaType, bodyText: input.bodyText ?? cur.bodyText, version: cur.version + 1, updatedBy: input.actor || cur.updatedBy, updatedAt: now };
+            const nextMeta = input.metadata !== undefined ? input.metadata : (cur.metadata || {});
+            const next = { ...cur, title: input.title ?? cur.title, mediaType: input.mediaType ?? cur.mediaType, bodyText: input.bodyText ?? cur.bodyText, metadata: nextMeta, version: cur.version + 1, updatedBy: input.actor || cur.updatedBy, updatedAt: now };
             st.items.set(id, next);
             const revs = st.revisions.get(id) || [];
-            revs.unshift({ id: id + '-rev-' + next.version, itemId: id, version: next.version, title: next.title, mediaType: next.mediaType, bodyText: next.bodyText, author: next.updatedBy, note: input.note || 'Updated', createdAt: now });
+            revs.unshift({ id: id + '-rev-' + next.version, itemId: id, version: next.version, title: next.title, mediaType: next.mediaType, bodyText: next.bodyText, metadata: nextMeta, author: next.updatedBy, note: input.note || 'Updated', createdAt: now });
             st.revisions.set(id, revs);
             return next;
           },
@@ -669,6 +693,27 @@ async function start() {
             return st.items.delete(id);
           },
           listRevisions: async (id) => st.revisions.get(id) || [],
+          addLink: async (input) => {
+            const src = st.items.get(input.sourceId);
+            const tgt = st.items.get(input.targetId);
+            const rel = input.relationType || 'references';
+            const existing = st.links.find((l) => l.source_id === input.sourceId && l.target_id === input.targetId && l.relation_type === rel);
+            if (existing) {
+              existing.metadata = input.metadata || {};
+              return existing;
+            }
+            const link = {
+              id: 'link-' + crypto.randomUUID().slice(0, 8),
+              source_id: input.sourceId,
+              target_id: input.targetId,
+              relation_type: rel,
+              metadata: input.metadata || {},
+              source_title: src?.title || input.sourceId,
+              target_title: tgt?.title || input.targetId,
+            };
+            st.links.push(link);
+            return link;
+          },
           listLinks: async (id) => st.links.filter((l) => l.source_id === id || l.target_id === id),
         };
         host.provide('protocol.content', service);
@@ -680,7 +725,7 @@ async function start() {
         };
         host.route('GET', '/api/content', async (c) => {
           const a = await auth(c, 'content.read'); if (!a.ok) return a.res;
-          return c.json({ items: await service.list({ space: c.req.query('space') || undefined, search: c.req.query('search') || undefined }), spaces: await service.listSpaces() });
+          return c.json({ items: await service.list({ space: c.req.query('space') || undefined, mediaType: c.req.query('mediaType') || undefined, search: c.req.query('search') || undefined }), spaces: await service.listSpaces() });
         });
         host.route('GET', '/api/content/:id', async (c) => {
           const a = await auth(c, 'content.read'); if (!a.ok) return a.res;
@@ -707,6 +752,17 @@ async function start() {
           const a = await auth(c, 'content.read'); if (!a.ok) return a.res;
           return c.json({ revisions: await service.listRevisions(c.lcParams.id) });
         });
+        host.route('POST', '/api/content/:id/links', async (c) => {
+          const a = await auth(c, 'content.write'); if (!a.ok) return a.res;
+          const body = await c.req.json();
+          const link = await service.addLink({
+            sourceId: c.lcParams.id,
+            targetId: String(body.targetId),
+            relationType: body.relationType ? String(body.relationType) : 'references',
+            metadata: body.metadata,
+          });
+          return c.json({ link }, 201);
+        });
       }
     `,
   });
@@ -718,14 +774,30 @@ async function start() {
     'renderer-markdown',
     'renderer-mermaid',
     'renderer-plantuml',
+    'renderer-html',
+    'renderer-media',
+    'renderer-csv',
     'plugin-pages',
     'plugin-marketplace',
     'plugin-admin-users',
+    'ui-classic',
+    'ui-puml-plain',
+    'ui-notion',
   ]) {
     const files = await readPluginDir(dir);
-    const rec = await kernel.createPlugin({ manifest: files.manifest, server: files.server, client: files.client });
+    const rec = await kernel.createPlugin({
+      manifest: files.manifest,
+      server: files.server,
+      client: files.client,
+      clientStyles: files.clientStyles,
+    });
     if (rec.status !== 'active') throw new Error(`Plugin ${dir} failed: ${rec.error}`);
   }
+  await fs.cp(
+    path.join(repoRoot, 'plugins', 'renderer-media', 'files'),
+    path.join(kernel.registry.pluginDir('renderer-media'), 'files'),
+    { recursive: true },
+  );
 
   // Install adr-records and renderer-json from real marketplace catalog; keep kanban-board uninstalled initially
   // (we'll still test kanban-board rendering cleanly via installing in its test or resetting afterwards)
@@ -737,8 +809,14 @@ async function start() {
   // Harness-only control routes (not in production!)
   const { Hono } = await import('hono');
   const rootApp = new Hono();
-  rootApp.post('/__test/reset', () => {
+  rootApp.post('/__test/reset', async () => {
     seedState();
+    if (kernel.registry.getPendingUiRevert()) {
+      await kernel.revertUi('manual').catch(() => undefined);
+    }
+    if (kernel.registry.getBindings()['ui.shell'] !== 'ui-classic') {
+      await kernel.setBinding('ui.shell', 'ui-classic').catch(() => undefined);
+    }
     return new Response(JSON.stringify({ ok: true }), { headers: { 'Content-Type': 'application/json' } });
   });
   rootApp.post('/__test/setup', async (c) => {

@@ -1,0 +1,26 @@
+{
+  "id": "ui-classic",
+  "name": "Classic Shell",
+  "version": "1.0.0",
+  "description": "Original LibreCollab modular shell with persistent left rail, topbar switcher, and plugin-contributed views.",
+  "category": "ui",
+  "author": "LibreCollab",
+  "license": "MIT",
+  "provides": [
+    {
+      "capability": "ui.shell",
+      "version": "1.0.0",
+      "description": "Standalone SPA UI shell (Classic layout)"
+    }
+  ],
+  "requires": [],
+  "optionalRequires": [
+    {
+      "capability": "protocol.content",
+      "range": "^1.0.0"
+    }
+  ],
+  "client": "client.ts",
+  "clientStyles": "styles.css",
+  "tags": ["ui", "shell", "classic", "default"]
+}

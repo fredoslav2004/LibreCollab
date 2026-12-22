@@ -1,0 +1,26 @@
+{
+  "id": "ui-puml-plain",
+  "name": "PUML Plain",
+  "version": "1.0.0",
+  "description": "Strict monochrome PlantUML !theme plain UI shell with hairline wireframe layout, ASCII tree navigation, and monospace chrome.",
+  "category": "ui",
+  "author": "LibreCollab",
+  "license": "MIT",
+  "provides": [
+    {
+      "capability": "ui.shell",
+      "version": "1.0.0",
+      "description": "Standalone SPA UI shell (PlantUML monochrome plain theme)"
+    }
+  ],
+  "requires": [],
+  "optionalRequires": [
+    {
+      "capability": "protocol.content",
+      "range": "^1.0.0"
+    }
+  ],
+  "client": "client.ts",
+  "clientStyles": "styles.css",
+  "tags": ["ui", "shell", "plantuml", "monochrome", "plain", "wireframe"]
+}

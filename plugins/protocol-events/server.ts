@@ -39,9 +39,12 @@ export async function apply(_ctx: unknown, host: any) {
 
   host.provide('protocol.events', service);
 
-  // Also forward kernel reconcile events to live browsers
+  // Also forward kernel reconcile and UI shell switch events to live browsers
   host.on('kernel:reconciled', (payload: unknown) => {
     for (const send of sseClients) send('kernel:reconciled', payload);
+  });
+  host.on('kernel:ui-changed', (payload: unknown) => {
+    for (const send of sseClients) send('kernel:ui-changed', payload);
   });
 
   host.route('GET', '/api/events/stream', async (c: any) => {
