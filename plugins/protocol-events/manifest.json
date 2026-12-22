@@ -1,0 +1,25 @@
+{
+  "id": "protocol-events",
+  "name": "Realtime Events Bus",
+  "version": "1.0.0",
+  "description": "Redis-backed pub/sub event bus with Server-Sent Events (/api/events/stream) for live UI updates",
+  "category": "protocol",
+  "author": "LibreCollab",
+  "license": "MIT",
+  "provides": [
+    {
+      "capability": "protocol.events",
+      "version": "1.0.0",
+      "description": "Cross-instance publish/subscribe bus and SSE streaming endpoint"
+    }
+  ],
+  "requires": [
+    {
+      "capability": "storage.redis",
+      "range": "^1.0.0"
+    }
+  ],
+  "optionalRequires": [],
+  "server": "server.ts",
+  "tags": ["events", "sse", "realtime", "redis"]
+}

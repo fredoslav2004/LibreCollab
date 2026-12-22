@@ -1,0 +1,21 @@
+{
+  "id": "storage-postgres",
+  "name": "PostgreSQL Storage",
+  "version": "1.0.0",
+  "description": "Exposes a PostgreSQL connection pool and migration helper as capability storage.postgres",
+  "category": "storage",
+  "author": "LibreCollab",
+  "license": "MIT",
+  "provides": [
+    {
+      "capability": "storage.postgres",
+      "version": "1.0.0",
+      "description": "PostgreSQL Pool, parameterized query helper, transactions, and idempotent migrations"
+    }
+  ],
+  "requires": [],
+  "optionalRequires": [],
+  "server": "server.ts",
+  "system": true,
+  "tags": ["database", "postgres", "storage", "sql"]
+}

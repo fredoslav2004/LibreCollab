@@ -1,0 +1,25 @@
+{
+  "id": "plugin-marketplace",
+  "name": "Marketplace & Plugin Admin",
+  "version": "1.0.0",
+  "description": "Manage installed plugins, inspect modular capability bindings & dependency graph, browse marketplace recipes, and live-edit or author custom plugins with zero container rebuilds",
+  "category": "admin",
+  "author": "LibreCollab",
+  "license": "MIT",
+  "provides": [
+    {
+      "capability": "ui.marketplace",
+      "version": "1.0.0",
+      "description": "Admin UI for plugin CRUD, capabilities, marketplace, and logs"
+    }
+  ],
+  "requires": [
+    {
+      "capability": "protocol.identity",
+      "range": "^1.0.0"
+    }
+  ],
+  "optionalRequires": [],
+  "client": "client.ts",
+  "tags": ["marketplace", "admin", "plugins", "graph"]
+}

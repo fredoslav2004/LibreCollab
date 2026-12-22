@@ -1,0 +1,7 @@
+node_modules/
+dist/
+data/
+.lc-compiled*/
+.env
+*.log
+.DS_Store

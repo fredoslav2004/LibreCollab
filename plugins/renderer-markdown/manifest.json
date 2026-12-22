@@ -1,0 +1,26 @@
+{
+  "id": "renderer-markdown",
+  "name": "Markdown Renderer",
+  "version": "1.0.0",
+  "description": "Renders text/markdown using marked and sanitizes with native Sanitizer API / DOMPurify. Delegates fenced code blocks to other renderer plugins (Mermaid, PlantUML, etc.).",
+  "category": "renderer",
+  "author": "LibreCollab",
+  "license": "MIT",
+  "provides": [
+    {
+      "capability": "renderer.markdown",
+      "version": "1.0.0",
+      "description": "Markdown mediaType renderer with pluggable fenced code blocks"
+    }
+  ],
+  "requires": [
+    {
+      "capability": "protocol.renderer",
+      "range": "^1.0.0"
+    }
+  ],
+  "optionalRequires": [],
+  "server": "server.ts",
+  "client": "client.ts",
+  "tags": ["markdown", "renderer", "text/markdown"]
+}

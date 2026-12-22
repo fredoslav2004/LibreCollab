@@ -1,0 +1,100 @@
+[
+  {
+    "id": "renderer-json",
+    "name": "JSON Data Renderer",
+    "version": "1.0.0",
+    "description": "Pretty-prints and validates application/json content items with collapsible raw view.",
+    "category": "renderer",
+    "author": "LibreCollab Community",
+    "license": "MIT",
+    "tags": ["json", "renderer", "format"],
+    "provides": [{ "capability": "renderer.json", "version": "1.0.0" }],
+    "requires": [{ "capability": "protocol.renderer", "range": "^1.0.0" }],
+    "bundle": {
+      "manifest": {
+        "id": "renderer-json",
+        "name": "JSON Data Renderer",
+        "version": "1.0.0",
+        "description": "Pretty-prints and validates application/json content items.",
+        "category": "renderer",
+        "provides": [{ "capability": "renderer.json", "version": "1.0.0" }],
+        "requires": [{ "capability": "protocol.renderer", "range": "^1.0.0" }],
+        "optionalRequires": [],
+        "server": "server.ts",
+        "client": "client.ts"
+      },
+      "server": "export function apply(_ctx, host) {\n  const r = host.require('protocol.renderer');\n  const d = r.register({\n    mediaType: 'application/json',\n    label: 'JSON Document',\n    pluginId: host.pluginId,\n    extension: 'json',\n    template: '{\\n  \"type\": \"note\",\\n  \"tags\": []\\n}\\n',\n  });\n  host.effect(d);\n}\n",
+      "client": "export function mount(api) {\n  api.registerRenderer('application/json', {\n    label: 'JSON Document',\n    render: (src, el) => {\n      try {\n        const parsed = JSON.parse(src || '{}');\n        el.innerHTML = '<pre class=\"lc-pre\">' + api.esc(JSON.stringify(parsed, null, 2)) + '</pre>';\n      } catch (e) {\n        el.innerHTML = '<div class=\"lc-error\">Invalid JSON: ' + api.esc(e.message) + '</div><pre class=\"lc-pre\">' + api.esc(src) + '</pre>';\n      }\n    },\n  });\n}\n"
+    }
+  },
+  {
+    "id": "adr-records",
+    "name": "ADR Decision Records",
+    "version": "1.0.0",
+    "description": "Custom structured mediaType (application/vnd.librecollab.adr+json) with card renderer and MCP tools for Architecture Decision Records.",
+    "category": "app",
+    "author": "LibreCollab Community",
+    "license": "MIT",
+    "tags": ["adr", "architecture", "mcp", "custom-format"],
+    "provides": [{ "capability": "app.adr", "version": "1.0.0" }],
+    "requires": [
+      { "capability": "protocol.content", "range": "^1.0.0" },
+      { "capability": "protocol.renderer", "range": "^1.0.0" }
+    ],
+    "optionalRequires": [{ "capability": "protocol.mcp", "range": "^1.0.0" }],
+    "bundle": {
+      "manifest": {
+        "id": "adr-records",
+        "name": "ADR Decision Records",
+        "version": "1.0.0",
+        "description": "Architecture Decision Records stored as application/vnd.librecollab.adr+json with MCP tools.",
+        "category": "app",
+        "provides": [{ "capability": "app.adr", "version": "1.0.0" }],
+        "requires": [
+          { "capability": "protocol.content", "range": "^1.0.0" },
+          { "capability": "protocol.renderer", "range": "^1.0.0" }
+        ],
+        "optionalRequires": [{ "capability": "protocol.mcp", "range": "^1.0.0" }],
+        "server": "server.ts",
+        "client": "client.ts"
+      },
+      "server": "export function apply(_ctx, host) {\n  const renderer = host.require('protocol.renderer');\n  const content = host.require('protocol.content');\n  const mcp = host.get('protocol.mcp');\n  host.effect(renderer.register({\n    mediaType: 'application/vnd.librecollab.adr+json',\n    label: 'ADR Record',\n    pluginId: host.pluginId,\n    extension: 'adr.json',\n    template: JSON.stringify({ status: 'proposed', context: '', decision: '', consequences: '' }, null, 2),\n  }));\n  if (mcp) {\n    host.effect(mcp.registerTool({\n      name: 'adr_create',\n      pluginId: host.pluginId,\n      permission: 'content.write',\n      description: 'Create an Architecture Decision Record stored as application/vnd.librecollab.adr+json.',\n      inputSchema: {\n        type: 'object',\n        properties: {\n          title: { type: 'string' },\n          status: { type: 'string', enum: ['proposed', 'accepted', 'deprecated', 'superseded'] },\n          context: { type: 'string' },\n          decision: { type: 'string' },\n          consequences: { type: 'string' },\n          space: { type: 'string' }\n        },\n        required: ['title', 'context', 'decision']\n      },\n      handler: async (args, principal) => ({\n        item: await content.create({\n          space: args.space || 'architecture',\n          title: args.title,\n          mediaType: 'application/vnd.librecollab.adr+json',\n          bodyText: JSON.stringify({ status: args.status || 'proposed', context: args.context, decision: args.decision, consequences: args.consequences || '' }, null, 2),\n          actor: principal?.email || 'mcp'\n        })\n      })\n    }));\n  }\n}\n",
+      "client": "export function mount(api) {\n  api.registerRenderer('application/vnd.librecollab.adr+json', {\n    label: 'ADR Record',\n    render: (src, el) => {\n      try {\n        const d = JSON.parse(src || '{}');\n        el.innerHTML = '<div class=\"lc-panel\"><div class=\"lc-kv-row\"><strong>Decision status</strong><span class=\"lc-tag\">' + api.esc(d.status || 'proposed') + '</span></div><h3>Context</h3><p>' + api.esc(d.context || '') + '</p><h3>Decision</h3><p>' + api.esc(d.decision || '') + '</p><h3>Consequences</h3><p>' + api.esc(d.consequences || '') + '</p></div>';\n      } catch (e) {\n        el.innerHTML = '<pre class=\"lc-pre\">' + api.esc(src) + '</pre>';\n      }\n    }\n  });\n}\n"
+    }
+  },
+  {
+    "id": "kanban-board",
+    "name": "Kanban Board",
+    "version": "1.0.0",
+    "description": "Format-agnostic board view for application/vnd.librecollab.board+json items with MCP task tools.",
+    "category": "app",
+    "author": "LibreCollab Community",
+    "license": "MIT",
+    "tags": ["kanban", "tasks", "board", "custom-format"],
+    "provides": [{ "capability": "app.kanban", "version": "1.0.0" }],
+    "requires": [
+      { "capability": "protocol.content", "range": "^1.0.0" },
+      { "capability": "protocol.renderer", "range": "^1.0.0" }
+    ],
+    "optionalRequires": [{ "capability": "protocol.mcp", "range": "^1.0.0" }],
+    "bundle": {
+      "manifest": {
+        "id": "kanban-board",
+        "name": "Kanban Board",
+        "version": "1.0.0",
+        "description": "Lightweight Kanban boards stored as application/vnd.librecollab.board+json.",
+        "category": "app",
+        "provides": [{ "capability": "app.kanban", "version": "1.0.0" }],
+        "requires": [
+          { "capability": "protocol.content", "range": "^1.0.0" },
+          { "capability": "protocol.renderer", "range": "^1.0.0" }
+        ],
+        "optionalRequires": [{ "capability": "protocol.mcp", "range": "^1.0.0" }],
+        "server": "server.ts",
+        "client": "client.ts"
+      },
+      "server": "export function apply(_ctx, host) {\n  const renderer = host.require('protocol.renderer');\n  host.effect(renderer.register({\n    mediaType: 'application/vnd.librecollab.board+json',\n    label: 'Kanban Board',\n    pluginId: host.pluginId,\n    extension: 'board.json',\n    template: JSON.stringify({ columns: [{ name: 'Todo', cards: ['Wire MCP agent'] }, { name: 'Doing', cards: ['Ship custom plugin'] }, { name: 'Done', cards: ['Boot kernel'] }] }, null, 2),\n  }));\n}\n",
+      "client": "export function mount(api) {\n  api.registerRenderer('application/vnd.librecollab.board+json', {\n    label: 'Kanban Board',\n    render: (src, el) => {\n      try {\n        const b = JSON.parse(src || '{}');\n        const cols = Array.isArray(b.columns) ? b.columns : [];\n        el.innerHTML = '<div class=\"lc-grid\">' + cols.map(c => '<div class=\"lc-panel\"><h3>' + api.esc(c.name) + '</h3>' + (c.cards || []).map(card => '<div class=\"lc-board-card\">' + api.esc(typeof card === 'string' ? card : card.title) + '</div>').join('') + '</div>').join('') + '</div>';\n      } catch (e) {\n        el.innerHTML = '<pre class=\"lc-pre\">' + api.esc(src) + '</pre>';\n      }\n    }\n  });\n}\n"
+    }
+  }
+]

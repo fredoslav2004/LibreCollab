@@ -1,0 +1,29 @@
+{
+  "id": "protocol-roles",
+  "name": "RBAC Roles",
+  "version": "1.0.0",
+  "description": "Modular role-based access control (roles, permissions, and user assignments)",
+  "category": "protocol",
+  "author": "LibreCollab",
+  "license": "MIT",
+  "provides": [
+    {
+      "capability": "protocol.roles",
+      "version": "1.0.0",
+      "description": "Role CRUD, permission sets, and user-to-role assignment"
+    }
+  ],
+  "requires": [
+    {
+      "capability": "storage.postgres",
+      "range": "^1.0.0"
+    },
+    {
+      "capability": "protocol.identity",
+      "range": "^1.0.0"
+    }
+  ],
+  "optionalRequires": [],
+  "server": "server.ts",
+  "tags": ["rbac", "roles", "permissions", "admin"]
+}

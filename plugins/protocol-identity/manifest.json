@@ -1,0 +1,26 @@
+{
+  "id": "protocol-identity",
+  "name": "Identity & Tokens",
+  "version": "1.0.0",
+  "description": "Users, sessions, scrypt password hashing, and bearer API/MCP tokens backed by PostgreSQL",
+  "category": "protocol",
+  "author": "LibreCollab",
+  "license": "MIT",
+  "provides": [
+    {
+      "capability": "protocol.identity",
+      "version": "1.0.0",
+      "description": "Authentication principal resolution, user CRUD, sessions, and API tokens"
+    }
+  ],
+  "requires": [
+    {
+      "capability": "storage.postgres",
+      "range": "^1.0.0"
+    }
+  ],
+  "optionalRequires": [],
+  "server": "server.ts",
+  "system": true,
+  "tags": ["auth", "users", "tokens", "identity"]
+}

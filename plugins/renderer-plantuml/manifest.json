@@ -1,0 +1,26 @@
+{
+  "id": "renderer-plantuml",
+  "name": "PlantUML Diagrams",
+  "version": "1.0.0",
+  "description": "Renders text/vnd.plantuml items and fenced ```plantuml blocks using plantuml-encoder (MIT) via server-side proxy to PLANTUML_SERVER",
+  "category": "renderer",
+  "author": "LibreCollab",
+  "license": "MIT",
+  "provides": [
+    {
+      "capability": "renderer.plantuml",
+      "version": "1.0.0",
+      "description": "PlantUML diagram renderer and SVG proxy"
+    }
+  ],
+  "requires": [
+    {
+      "capability": "protocol.renderer",
+      "range": "^1.0.0"
+    }
+  ],
+  "optionalRequires": [],
+  "server": "server.ts",
+  "client": "client.ts",
+  "tags": ["plantuml", "puml", "diagrams", "renderer"]
+}

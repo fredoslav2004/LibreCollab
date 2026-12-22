@@ -1,0 +1,26 @@
+{
+  "id": "protocol-mcp",
+  "name": "MCP Server & Tool Registry",
+  "version": "1.0.0",
+  "description": "Exposes Streamable HTTP MCP endpoint at /mcp using @modelcontextprotocol/sdk with dynamic plugin tool registry and full plugin CRUD tools",
+  "category": "ai",
+  "author": "LibreCollab",
+  "license": "MIT",
+  "provides": [
+    {
+      "capability": "protocol.mcp",
+      "version": "1.0.0",
+      "description": "Dynamic MCP tool/resource registry and Streamable HTTP server at /mcp"
+    }
+  ],
+  "requires": [
+    {
+      "capability": "protocol.identity",
+      "range": "^1.0.0"
+    }
+  ],
+  "optionalRequires": [],
+  "server": "server.ts",
+  "client": "client.ts",
+  "tags": ["mcp", "ai", "tools", "streamable-http", "plugins"]
+}

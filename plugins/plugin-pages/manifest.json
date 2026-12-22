@@ -1,0 +1,35 @@
+{
+  "id": "plugin-pages",
+  "name": "Spaces & Pages",
+  "version": "1.0.0",
+  "description": "Format-agnostic workspace UI and MCP content tools built over protocol.content and protocol.renderer",
+  "category": "app",
+  "author": "LibreCollab",
+  "license": "MIT",
+  "provides": [
+    {
+      "capability": "app.pages",
+      "version": "1.0.0",
+      "description": "Workspace pages & multi-format document collaboration UI"
+    }
+  ],
+  "requires": [
+    {
+      "capability": "protocol.content",
+      "range": "^1.0.0"
+    },
+    {
+      "capability": "protocol.renderer",
+      "range": "^1.0.0"
+    }
+  ],
+  "optionalRequires": [
+    {
+      "capability": "protocol.mcp",
+      "range": "^1.0.0"
+    }
+  ],
+  "server": "server.ts",
+  "client": "client.ts",
+  "tags": ["pages", "docs", "wiki", "spaces", "format-agnostic"]
+}

@@ -1,0 +1,30 @@
+{
+  "id": "plugin-admin-users",
+  "name": "Users, Roles & Tokens",
+  "version": "1.0.0",
+  "description": "Manage users, RBAC roles, permission assignments, and bearer API/MCP tokens",
+  "category": "admin",
+  "author": "LibreCollab",
+  "license": "MIT",
+  "provides": [
+    {
+      "capability": "ui.admin-users",
+      "version": "1.0.0",
+      "description": "Admin UI for identity, roles, and MCP tokens"
+    }
+  ],
+  "requires": [
+    {
+      "capability": "protocol.identity",
+      "range": "^1.0.0"
+    }
+  ],
+  "optionalRequires": [
+    {
+      "capability": "protocol.roles",
+      "range": "^1.0.0"
+    }
+  ],
+  "client": "client.ts",
+  "tags": ["users", "roles", "tokens", "admin"]
+}

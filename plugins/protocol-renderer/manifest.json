@@ -1,0 +1,20 @@
+{
+  "id": "protocol-renderer",
+  "name": "Media-Type Renderer Registry",
+  "version": "1.0.0",
+  "description": "Format-agnostic registry allowing plugins to declare renderers and fenced-block handlers for any media type",
+  "category": "protocol",
+  "author": "LibreCollab",
+  "license": "MIT",
+  "provides": [
+    {
+      "capability": "protocol.renderer",
+      "version": "1.0.0",
+      "description": "Server & client contract for registering MIME/mediaType renderers and embedded block languages"
+    }
+  ],
+  "requires": [],
+  "optionalRequires": [],
+  "server": "server.ts",
+  "tags": ["renderer", "mime", "media-type", "protocol"]
+}

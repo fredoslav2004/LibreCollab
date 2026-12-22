@@ -1,0 +1,25 @@
+{
+  "id": "storage-blob",
+  "name": "PostgreSQL Blob Store",
+  "version": "1.0.0",
+  "description": "Content-addressed binary blob storage backed by PostgreSQL (swappable for S3/filesystem providers)",
+  "category": "storage",
+  "author": "LibreCollab",
+  "license": "MIT",
+  "provides": [
+    {
+      "capability": "storage.blob",
+      "version": "1.0.0",
+      "description": "Stores and retrieves arbitrary binary payloads with mediaType and SHA-256 hash"
+    }
+  ],
+  "requires": [
+    {
+      "capability": "storage.postgres",
+      "range": "^1.0.0"
+    }
+  ],
+  "optionalRequires": [],
+  "server": "server.ts",
+  "tags": ["blob", "binary", "storage", "format-agnostic"]
+}

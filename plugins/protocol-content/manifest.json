@@ -1,0 +1,38 @@
+{
+  "id": "protocol-content",
+  "name": "Format-Agnostic Content Protocol",
+  "version": "1.0.0",
+  "description": "Underlying content protocol storing arbitrary mediaType payloads (text or binary blob refs), metadata, append-only revisions, and typed links",
+  "category": "protocol",
+  "author": "LibreCollab",
+  "license": "MIT",
+  "provides": [
+    {
+      "capability": "protocol.content",
+      "version": "1.0.0",
+      "description": "Format-agnostic CRUD, revision history, and link graph over PostgreSQL + storage.blob"
+    }
+  ],
+  "requires": [
+    {
+      "capability": "storage.postgres",
+      "range": "^1.0.0"
+    },
+    {
+      "capability": "storage.blob",
+      "range": "^1.0.0"
+    }
+  ],
+  "optionalRequires": [
+    {
+      "capability": "protocol.events",
+      "range": "^1.0.0"
+    },
+    {
+      "capability": "protocol.identity",
+      "range": "^1.0.0"
+    }
+  ],
+  "server": "server.ts",
+  "tags": ["content", "protocol", "format-agnostic", "revisions", "links"]
+}

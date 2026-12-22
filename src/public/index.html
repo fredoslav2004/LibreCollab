@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>LibreCollab</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/shell.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "marked": "/vendor/marked.esm.js",
+          "dompurify": "/vendor/purify.es.mjs",
+          "mermaid": "/vendor/mermaid.esm.min.mjs"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <div id="lc-app" class="lc-shell" hidden>
+      <aside class="lc-rail" aria-label="Primary navigation">
+        <div class="lc-brand">
+          <img src="/favicon.svg" alt="" width="22" height="22" />
+          <span>LibreCollab</span>
+        </div>
+        <nav id="lc-nav" class="lc-nav"></nav>
+        <div id="lc-status" class="lc-rail-footer"></div>
+      </aside>
+      <div class="lc-workspace">
+        <header id="lc-topbar" class="lc-topbar">
+          <div id="lc-topbar-left" class="lc-topbar-left"></div>
+          <div id="lc-topbar-right" class="lc-topbar-right"></div>
+        </header>
+        <main id="lc-main" class="lc-main"></main>
+      </div>
+    </div>
+
+    <div id="lc-auth" class="lc-auth-wrap" hidden></div>
+    <div id="lc-toasts" class="lc-toasts" aria-live="polite"></div>
+
+    <script type="module" src="/shell.js"></script>
+  </body>
+</html>

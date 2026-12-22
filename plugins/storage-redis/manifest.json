@@ -1,0 +1,21 @@
+{
+  "id": "storage-redis",
+  "name": "Redis Cache & Pub/Sub",
+  "version": "1.0.0",
+  "description": "Exposes Redis key-value and pub/sub clients as capability storage.redis",
+  "category": "storage",
+  "author": "LibreCollab",
+  "license": "MIT",
+  "provides": [
+    {
+      "capability": "storage.redis",
+      "version": "1.0.0",
+      "description": "Redis KV client and isolated pub/sub channel subscriptions"
+    }
+  ],
+  "requires": [],
+  "optionalRequires": [],
+  "server": "server.ts",
+  "system": true,
+  "tags": ["redis", "cache", "pubsub", "storage"]
+}

@@ -1,0 +1,26 @@
+{
+  "id": "renderer-mermaid",
+  "name": "Mermaid Diagrams",
+  "version": "1.0.0",
+  "description": "Renders text/vnd.mermaid items and fenced ```mermaid blocks client-side using mermaid (MIT)",
+  "category": "renderer",
+  "author": "LibreCollab",
+  "license": "MIT",
+  "provides": [
+    {
+      "capability": "renderer.mermaid",
+      "version": "1.0.0",
+      "description": "Mermaid diagram renderer"
+    }
+  ],
+  "requires": [
+    {
+      "capability": "protocol.renderer",
+      "range": "^1.0.0"
+    }
+  ],
+  "optionalRequires": [],
+  "server": "server.ts",
+  "client": "client.ts",
+  "tags": ["mermaid", "diagrams", "renderer"]
+}
