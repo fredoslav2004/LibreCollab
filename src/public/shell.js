@@ -1,6 +1,8 @@
+import { createUxPlatform } from './ux.js';
+import { createEditor, showEmojiPopover, showCoverPopover } from './editor.js';
+
 const uiRootEl = document.getElementById('lc-ui-root');
 const authEl = document.getElementById('lc-auth');
-const toastsEl = document.getElementById('lc-toasts');
 const watchdogHostEl = document.getElementById('lc-watchdog-host');
 const colorSchemeMeta = document.querySelector('meta[name="color-scheme"]');
 const darkMedia = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
@@ -9,6 +11,7 @@ let bootstrapData = null;
 let navItems = [];
 let renderers = new Map();
 let blockRenderers = new Map();
+const contentPatchHandlers = new Set();
 let eventSource = null;
 const eventHandlers = new Map();
 const loadedStyles = new Map();
@@ -311,20 +314,78 @@ function esc(str) {
     .replace(/'/g, '&#39;');
 }
 
-function toast(msg, isError = false) {
-  const el = document.createElement('div');
-  el.className = `lc-toast${isError ? ' is-err' : ''}`;
-  el.textContent = msg;
-  toastsEl.appendChild(el);
-  setTimeout(() => el.remove(), isError ? 5000 : 2600);
+let isReportingClientError = false;
+function reportError(err, meta = {}) {
+  const message = err instanceof Error ? err.message : String(err || 'Unknown error');
+  const stack = err instanceof Error ? err.stack : undefined;
+  console.error('[librecollab:client]', message, meta, stack || '');
+  if (isReportingClientError) return;
+  isReportingClientError = true;
+  try {
+    const payload = {
+      level: meta.level || 'error',
+      pluginId: meta.pluginId || 'browser',
+      message,
+      stack,
+      url: meta.url || location.href,
+      requestId: meta.requestId,
+      status: meta.status,
+      method: meta.method,
+      meta,
+    };
+    void fetch('/api/kernel/logs/client', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+      .catch(() => {})
+      .finally(() => {
+        isReportingClientError = false;
+      });
+  } catch {
+    isReportingClientError = false;
+  }
 }
+
+window.addEventListener('error', (ev) => {
+  reportError(ev.error || ev.message || 'Unhandled window error', {
+    pluginId: 'browser',
+    url: ev.filename || location.href,
+    line: ev.lineno,
+    col: ev.colno,
+  });
+});
+
+window.addEventListener('unhandledrejection', (ev) => {
+  reportError(ev.reason || 'Unhandled promise rejection', {
+    pluginId: 'browser',
+    type: 'unhandledrejection',
+  });
+});
 
 async function fetchJson(url, opts = {}) {
   const headers = { ...(opts.headers || {}) };
   if (opts.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
   const res = await fetch(url, { credentials: 'same-origin', ...opts, headers });
+  const requestId = res.headers.get('X-Request-Id') || undefined;
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  if (!res.ok) {
+    const msg = data.error || `Request failed (${res.status})`;
+    const err = new Error(requestId ? `${msg} [req ${requestId}]` : msg);
+    err.status = res.status;
+    err.requestId = requestId;
+    if (res.status >= 500 || (res.status >= 400 && !String(url).includes('/api/kernel/logs/client') && res.status !== 401)) {
+      reportError(err, {
+        pluginId: 'fetch',
+        method: (opts.method || 'GET').toUpperCase(),
+        url: String(url),
+        status: res.status,
+        requestId,
+      });
+    }
+    throw err;
+  }
   return data;
 }
 
@@ -338,18 +399,114 @@ function hasPermission(perm) {
   return perms.includes(`${ns}.*`);
 }
 
-function setupDialogLightDismiss(dialog) {
-  if (!dialog || 'closedBy' in HTMLDialogElement.prototype) return;
-  dialog.addEventListener('click', (event) => {
-    if (event.target !== dialog) return;
-    const rect = dialog.getBoundingClientRect();
-    const inside =
-      rect.top <= event.clientY &&
-      event.clientY <= rect.top + rect.height &&
-      rect.left <= event.clientX &&
-      event.clientX <= rect.left + rect.width;
-    if (!inside) dialog.close();
+const ux = createUxPlatform({
+  esc,
+  fetchJson,
+  hasPermission,
+  getBootstrap: () => bootstrapData,
+  navigate: (id) => api.navigate(id),
+});
+const { toast, setupDialogLightDismiss } = ux;
+
+function registerContentPatchHandler(fn) {
+  if (typeof fn !== 'function') return () => {};
+  contentPatchHandlers.add(fn);
+  return () => contentPatchHandlers.delete(fn);
+}
+
+async function patchContent(id, patch) {
+  const res = await fetchJson(`/api/content/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: JSON.stringify(patch),
   });
+  const updated = res.item || res;
+  for (const fn of contentPatchHandlers) {
+    try {
+      fn(id, updated);
+    } catch (err) {
+      console.warn('contentPatchHandler error:', err);
+    }
+  }
+  window.dispatchEvent(new CustomEvent('lc:content-patched', { detail: { id, item: updated } }));
+  return updated;
+}
+
+function registerCoreCommands() {
+  ux.registerCommand({
+    id: 'core:toggle-theme',
+    group: 'Appearance',
+    label: 'Toggle light / dark theme',
+    subtitle: `Current: ${getEffectiveTheme()}`,
+    keywords: 'theme dark light mode color appearance',
+    icon: '◐',
+    run: () => toggleTheme(),
+  });
+
+  ux.registerCommand({
+    id: 'core:trash',
+    group: 'Content',
+    label: 'Open Trash',
+    subtitle: 'Restore soft-deleted items or empty Trash',
+    keywords: 'trash deleted restore recover bin undo',
+    icon: '🗑',
+    requiresPermission: 'content.read',
+    run: () => ux.openTrashDialog(),
+  });
+
+  ux.registerCommand({
+    id: 'core:templates',
+    group: 'Create',
+    label: 'New from template…',
+    subtitle: 'Open the template gallery',
+    keywords: 'template create new page diagram note checklist',
+    icon: '✨',
+    requiresPermission: 'content.write',
+    run: () =>
+      ux.openTemplatePicker({
+        onSelect: async (tpl) => {
+          const res = await fetchJson('/api/content', {
+            method: 'POST',
+            body: JSON.stringify({
+              title: tpl.title || undefined,
+              mediaType: tpl.mediaType || 'text/markdown',
+              bodyText: tpl.bodyText ?? '',
+              metadata: tpl.metadata || (tpl.icon ? { icon: tpl.icon } : {}),
+            }),
+          });
+          toast(`Created "${res.item?.title || tpl.label}"`, { type: 'success' });
+          window.dispatchEvent(new CustomEvent('lc:open-content', { detail: { item: res.item, edit: true } }));
+        },
+      }),
+  });
+
+  for (const item of navItems) {
+    ux.registerCommand({
+      id: `core:nav:${item.id}`,
+      group: 'Navigate',
+      label: `Go to ${item.label}`,
+      subtitle: item.id,
+      keywords: `navigate open view ${item.id} ${item.label}`,
+      icon: '→',
+      run: () => api.navigate(item.id),
+    });
+  }
+
+  for (const m of bootstrapData?.uiModules || []) {
+    ux.registerCommand({
+      id: `core:ui:${m.id}`,
+      group: 'UI Shell',
+      label: `Switch UI: ${m.name}`,
+      subtitle: m.id === activeUiId ? 'Currently active' : m.description || m.id,
+      keywords: `ui shell skin theme layout ${m.id} ${m.name}`,
+      icon: '◫',
+      requiresPermission: 'plugins.write',
+      when: () => m.id !== activeUiId,
+      run: async () => {
+        await previewUi(m.id);
+        toast(`Previewing "${m.name}" — confirm or revert below`);
+      },
+    });
+  }
 }
 
 function onEvent(topic, fn) {
@@ -528,6 +685,7 @@ async function syncFromServerUiChange(payload) {
       await mountActiveUiShell(nextShell, true);
     }
     syncWatchdog();
+    registerCoreCommands();
     if (payload?.action === 'reverted' && payload?.reason === 'timeout') {
       announceWatchdog(`Preview timed out. Reverted to ${getUiModuleName(nextShell?.id)}.`);
       toast(`UI preview timed out — reverted to ${getUiModuleName(nextShell?.id)}`);
@@ -656,6 +814,7 @@ async function reloadShellPlugins(opts = {}) {
   const prevUiRev = activeUiRevision;
   await loadFeaturePlugins();
   const nextShell = bootstrapData.uiShell;
+  registerCoreCommands();
   if (opts.remountUi || nextShell?.id !== prevUiId || nextShell?.revision !== prevUiRev) {
     await mountActiveUiShell(nextShell, Boolean(opts.remountUi));
   } else {
@@ -665,6 +824,7 @@ async function reloadShellPlugins(opts = {}) {
 }
 
 const api = {
+  ...ux,
   get principal() {
     return bootstrapData?.principal ?? null;
   },
@@ -688,6 +848,11 @@ const api = {
   fetchJson,
   hasPermission,
   setupDialogLightDismiss,
+  createEditor: (container, opts) => createEditor(api, container, opts),
+  showEmojiPopover,
+  showCoverPopover,
+  registerContentPatchHandler,
+  patchContent,
   onEvent,
   toggleTheme,
   logout,
@@ -730,6 +895,8 @@ const api = {
     if (activeNavigator) activeNavigator(id);
     else window.dispatchEvent(new CustomEvent('lc:navigate', { detail: { id } }));
   },
+  reportError,
+  openSetupWizard,
   reloadShellPlugins,
 };
 
@@ -737,6 +904,7 @@ window.LibreCollab = api;
 
 function showAuth(setupNeeded) {
   disconnectEvents();
+  ux.closeContextMenu();
   runShellCleanup();
   stopWatchdogTimer();
   wdBar.hidden = true;
@@ -784,6 +952,193 @@ function showAuth(setupNeeded) {
   });
 }
 
+async function openSetupWizard(opts = {}) {
+  const data = await fetchJson('/api/kernel/setup').catch(() => null);
+  if (!data) return;
+  const presets = data.presets || [];
+  const allPlugins = data.plugins || [];
+  let step = 1;
+  let selectedPreset = 'docs';
+  const customSelected = new Set(allPlugins.filter((p) => p.enabled || p.system).map((p) => p.id));
+
+  const dlg = document.createElement('dialog');
+  dlg.className = 'lc-dialog lc-dialog-wide';
+  dlg.setAttribute('aria-label', 'Workspace Setup Wizard');
+  document.body.appendChild(dlg);
+
+  const render = () => {
+    if (step === 1) {
+      dlg.innerHTML = `
+        <div class="lc-form" style="gap:14px">
+          <div class="lc-dialog-header">
+            <div>
+              <h2>Set up your LibreCollab space</h2>
+              <p class="lc-muted" style="margin:4px 0 0">Step 1 of 2 — Optional custom setup plugin</p>
+            </div>
+            <button type="button" class="lc-btn lc-btn-sm" id="sw-skip-all">Skip for now</button>
+          </div>
+          <p class="lc-muted">Core plugins are bundled with LibreCollab, but optional features stay off until you choose them. Want to replace this setup flow with your own setup plugin from a pinned GitHub repo or URL?</p>
+          <div class="lc-panel" style="padding:14px">
+            <h3 style="margin:0 0 8px">Install custom setup plugin (optional)</h3>
+            <label class="lc-field"><span>GitHub repo or bundle URL</span><input id="sw-url" class="lc-input" placeholder="github:owner/repo or https://.../plugin.bundle.json" /></label>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px">
+              <label class="lc-field"><span>Pinned commit SHA or tag</span><input id="sw-ref" class="lc-input lc-mono" placeholder="v1.0.0 or 40-char commit SHA" /></label>
+              <label class="lc-field"><span>Expected SHA-256 (optional)</span><input id="sw-sha" class="lc-input lc-mono" placeholder="64-char hex digest" /></label>
+            </div>
+            <label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:12px">
+              <input id="sw-allow-unpinned" type="checkbox" />
+              <span>Allow unpinned branch (not recommended — supply-chain risk)</span>
+            </label>
+            <div id="sw-step1-err" class="lc-error" hidden style="margin-top:8px"></div>
+            <div style="margin-top:10px">
+              <button type="button" class="lc-btn" id="sw-install-plugin">Install &amp; run setup plugin</button>
+            </div>
+          </div>
+          <div class="lc-dialog-actions">
+            <button type="button" class="lc-btn lc-btn-primary" id="sw-next">Continue to defaults →</button>
+          </div>
+        </div>
+      `;
+      dlg.querySelector('#sw-skip-all')?.addEventListener('click', () => {
+        dlg.close();
+        dlg.remove();
+      });
+      dlg.querySelector('#sw-next')?.addEventListener('click', () => {
+        step = 2;
+        render();
+      });
+      dlg.querySelector('#sw-install-plugin')?.addEventListener('click', async () => {
+        const errEl = dlg.querySelector('#sw-step1-err');
+        errEl.hidden = true;
+        const url = dlg.querySelector('#sw-url').value.trim();
+        const ref = dlg.querySelector('#sw-ref').value.trim();
+        const expectedSha256 = dlg.querySelector('#sw-sha').value.trim();
+        const allowUnpinned = dlg.querySelector('#sw-allow-unpinned').checked;
+        if (!url) {
+          errEl.textContent = 'Enter a GitHub repository or HTTPS bundle URL.';
+          errEl.hidden = false;
+          return;
+        }
+        try {
+          const installed = await fetchJson('/api/kernel/marketplace/install', {
+            method: 'POST',
+            body: JSON.stringify({ url, ref: ref || undefined, expectedSha256: expectedSha256 || undefined, allowUnpinned }),
+          });
+          await fetchJson('/api/kernel/setup/complete', {
+            method: 'POST',
+            body: JSON.stringify({
+              preset: 'custom-setup-plugin',
+              setupPluginId: installed.plugin?.id || null,
+              enablePlugins: [installed.plugin?.id].filter(Boolean),
+            }),
+          });
+          toast(`Installed setup plugin "${installed.plugin?.id}"`, { type: 'success' });
+          dlg.close();
+          dlg.remove();
+          await boot();
+        } catch (err) {
+          errEl.textContent = err.message;
+          errEl.hidden = false;
+        }
+      });
+    } else {
+      dlg.innerHTML = `
+        <div class="lc-form" style="gap:14px">
+          <div class="lc-dialog-header">
+            <div>
+              <h2>Choose your starting setup</h2>
+              <p class="lc-muted" style="margin:4px 0 0">Step 2 of 2 — Pick a sensible default or customize</p>
+            </div>
+            <button type="button" class="lc-btn lc-btn-sm" id="sw-back">← Back</button>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px">
+            ${presets
+              .map(
+                (p) => `
+              <button type="button" class="lc-panel sw-preset ${selectedPreset === p.id ? 'is-selected' : ''}" data-preset="${esc(p.id)}" style="text-align:left;cursor:pointer;padding:12px;border:2px solid ${selectedPreset === p.id ? 'var(--accent, #2563eb)' : 'var(--border, #d0d7de)'}">
+                <div class="lc-strong">${esc(p.name)}</div>
+                <div class="lc-muted" style="font-size:12px;margin-top:4px">${esc(p.description)}</div>
+              </button>`,
+              )
+              .join('')}
+            <button type="button" class="lc-panel sw-preset ${selectedPreset === 'custom' ? 'is-selected' : ''}" data-preset="custom" style="text-align:left;cursor:pointer;padding:12px;border:2px solid ${selectedPreset === 'custom' ? 'var(--accent, #2563eb)' : 'var(--border, #d0d7de)'}">
+              <div class="lc-strong">Custom</div>
+              <div class="lc-muted" style="font-size:12px;margin-top:4px">Pick exact core plugins and configure your space yourself.</div>
+            </button>
+          </div>
+          ${
+            selectedPreset === 'custom'
+              ? `<div class="lc-panel" style="padding:12px;max-height:220px;overflow:auto">
+                  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:6px">
+                    ${allPlugins
+                      .map(
+                        (pl) => `
+                      <label style="display:flex;align-items:center;gap:8px;font-size:12px">
+                        <input type="checkbox" class="sw-pl-cb" value="${esc(pl.id)}" ${customSelected.has(pl.id) || pl.system ? 'checked' : ''} ${pl.system ? 'disabled' : ''} />
+                        <span><strong>${esc(pl.name)}</strong> <span class="lc-muted">${pl.core ? '(core)' : ''}</span></span>
+                      </label>`,
+                      )
+                      .join('')}
+                  </div>
+                </div>`
+              : ''
+          }
+          <div id="sw-step2-err" class="lc-error" hidden></div>
+          <div class="lc-dialog-actions">
+            <button type="button" class="lc-btn" id="sw-cancel">Close</button>
+            <button type="button" class="lc-btn lc-btn-primary" id="sw-apply">Apply setup</button>
+          </div>
+        </div>
+      `;
+      dlg.querySelector('#sw-back')?.addEventListener('click', () => {
+        step = 1;
+        render();
+      });
+      dlg.querySelector('#sw-cancel')?.addEventListener('click', () => {
+        dlg.close();
+        dlg.remove();
+      });
+      dlg.querySelectorAll('.sw-preset').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          selectedPreset = btn.getAttribute('data-preset') || 'docs';
+          render();
+        });
+      });
+      dlg.querySelectorAll('.sw-pl-cb').forEach((cb) => {
+        cb.addEventListener('change', () => {
+          if (cb.checked) customSelected.add(cb.value);
+          else customSelected.delete(cb.value);
+        });
+      });
+      dlg.querySelector('#sw-apply')?.addEventListener('click', async () => {
+        const errEl = dlg.querySelector('#sw-step2-err');
+        errEl.hidden = true;
+        try {
+          const payload =
+            selectedPreset === 'custom'
+              ? { preset: 'custom', enablePlugins: [...customSelected] }
+              : { preset: selectedPreset };
+          await fetchJson('/api/kernel/setup/complete', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          });
+          toast('Workspace setup complete!', { type: 'success' });
+          dlg.close();
+          dlg.remove();
+          await boot();
+        } catch (err) {
+          errEl.textContent = err.message;
+          errEl.hidden = false;
+        }
+      });
+    }
+  };
+
+  render();
+  dlg.showModal();
+  if (opts.onOpen) opts.onOpen(dlg);
+}
+
 async function boot() {
   applyTheme(getStoredTheme());
   bootstrapData = await fetchJson('/api/kernel/bootstrap');
@@ -796,8 +1151,22 @@ async function boot() {
   uiRootEl.hidden = false;
   await loadFeaturePlugins();
   await mountActiveUiShell(bootstrapData.uiShell, true);
+  registerCoreCommands();
   connectEvents();
   syncWatchdog();
+  // Auto-open Setup Wizard on a fresh instance only when setup has not been completed
+  // and the user has permission to manage plugins.
+  if (
+    bootstrapData.setupState &&
+    bootstrapData.setupState.completed === false &&
+    hasPermission('plugins.write') &&
+    !window.__LC_SUPPRESS_SETUP__
+  ) {
+    const enabledCount = (bootstrapData.clientPlugins || []).length;
+    if (enabledCount <= 3) {
+      void openSetupWizard();
+    }
+  }
 }
 
 void boot();
