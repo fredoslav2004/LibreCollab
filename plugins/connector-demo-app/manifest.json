@@ -1,0 +1,37 @@
+{
+  "id": "connector-demo-app",
+  "name": "Demo Ops App Connector",
+  "version": "1.0.0",
+  "description": "Reference backend connector showing REST proxy, HMAC-signed bidirectional webhooks, outbound actions, and MCP tools managing an external company app.",
+  "category": "app",
+  "author": "LibreCollab",
+  "license": "MIT",
+  "provides": [
+    {
+      "capability": "connector.demo-app",
+      "version": "1.0.0",
+      "description": "Manage the external Demo Ops App via REST, webhooks, and MCP tools"
+    }
+  ],
+  "requires": [],
+  "optionalRequires": [
+    {
+      "capability": "protocol.identity",
+      "range": "^1.0.0"
+    },
+    {
+      "capability": "protocol.mcp",
+      "range": "^1.0.0"
+    }
+  ],
+  "server": "server.ts",
+  "client": "client.ts",
+  "defaultConfig": {
+    "baseUrl": "http://localhost:4000",
+    "apiKey": "",
+    "webhookSecret": "dev-webhook-secret"
+  },
+  "tags": ["connector", "demo", "webhook", "mcp", "integration"],
+  "core": true,
+  "defaultEnabled": false
+}

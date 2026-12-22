@@ -1,0 +1,77 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      PORT: "3000"
+      HOST: "0.0.0.0"
+      DATA_DIR: /data
+      PUBLIC_URL: ${PUBLIC_URL:-https://experimenting.collab.eduardfekete.com}
+      ENABLE_ALL_STDLIB: "true"
+      AUTO_SEED_DEMO: "true"
+      DEMO_APP_URL: ${DEMO_APP_URL:-http://demo-app:4000}
+      DEMO_APP_API_KEY: ${DEMO_APP_API_KEY:-}
+      DEMO_APP_WEBHOOK_SECRET: ${DEMO_APP_WEBHOOK_SECRET:-experimenting-webhook-secret}
+      DATABASE_URL: postgres://${POSTGRES_USER:-librecollab_exp}:${POSTGRES_PASSWORD:-librecollab_exp}@postgres:5432/${POSTGRES_DB:-librecollab_exp}
+      REDIS_URL: redis://redis:6379
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@experimenting.collab.eduardfekete.com}
+      ADMIN_NAME: ${ADMIN_NAME:-Admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      BOOTSTRAP_API_TOKEN: ${BOOTSTRAP_API_TOKEN:-}
+      PLANTUML_SERVER: ${PLANTUML_SERVER:-https://www.plantuml.com/plantuml}
+    volumes:
+      - librecollab-exp-data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      demo-app:
+        condition: service_started
+
+  demo-app:
+    build: ./demo-app
+    restart: unless-stopped
+    ports:
+      - "${DEMO_APP_PORT:-4000}:4000"
+    environment:
+      PORT: "4000"
+      HOST: "0.0.0.0"
+      COLLAB_URL: ${PUBLIC_URL:-https://experimenting.collab.eduardfekete.com}
+      COLLAB_WEBHOOK_URL: http://app:3000/api/connectors/demo-app/webhook
+      DEMO_APP_API_KEY: ${DEMO_APP_API_KEY:-}
+      WEBHOOK_SECRET: ${DEMO_APP_WEBHOOK_SECRET:-experimenting-webhook-secret}
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-librecollab_exp}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-librecollab_exp}
+      POSTGRES_DB: ${POSTGRES_DB:-librecollab_exp}
+    volumes:
+      - postgres-exp-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-librecollab_exp} -d $${POSTGRES_DB:-librecollab_exp}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-exp-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  librecollab-exp-data:
+  postgres-exp-data:
+  redis-exp-data:

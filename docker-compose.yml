@@ -9,6 +9,11 @@ services:
       HOST: "0.0.0.0"
       DATA_DIR: /data
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
+      ENABLE_ALL_STDLIB: ${ENABLE_ALL_STDLIB:-false}
+      AUTO_SEED_DEMO: ${AUTO_SEED_DEMO:-false}
+      DEMO_APP_URL: ${DEMO_APP_URL:-}
+      DEMO_APP_API_KEY: ${DEMO_APP_API_KEY:-}
+      DEMO_APP_WEBHOOK_SECRET: ${DEMO_APP_WEBHOOK_SECRET:-}
       DATABASE_URL: postgres://${POSTGRES_USER:-librecollab}:${POSTGRES_PASSWORD:-librecollab}@postgres:5432/${POSTGRES_DB:-librecollab}
       REDIS_URL: redis://redis:6379
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}

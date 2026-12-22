@@ -22,6 +22,7 @@ RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
 COPY plugins ./plugins
 COPY marketplace ./marketplace
+COPY scripts ./scripts
 COPY LICENSE ./
 
 RUN mkdir -p /data /app/.lc-compiled
