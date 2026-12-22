@@ -308,7 +308,7 @@ export function createKernelHttpApp(kernel: LibreCollabKernel, publicDir: string
     }
 
     if (
-      c.req.method === 'GET' &&
+      (c.req.method === 'GET' || c.req.method === 'HEAD') &&
       !pathname.startsWith('/api/') &&
       !pathname.startsWith('/assets/') &&
       !pathname.startsWith('/vendor/') &&

@@ -29,7 +29,7 @@ await fs.copyFile(
 );
 await fs.copyFile(
   path.join(root, 'node_modules', 'dompurify', 'dist', 'purify.es.mjs'),
-  path.join(vendorDir, 'dompurify.es.mjs'),
+  path.join(vendorDir, 'purify.es.mjs'),
 );
 const mermaidDist = path.join(root, 'node_modules', 'mermaid', 'dist');
 await fs.copyFile(
