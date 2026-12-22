@@ -7,7 +7,7 @@ html[data-lc-ui="ui-notion"] {
   --hover-light: rgba(55, 53, 47, 0.07);
   --border-light: #e8e7e4;
   --text-light: #37352f;
-  --muted-light: #787774;
+  --muted-light: #63625e;
   --accent-light: #2383e2;
   --accent-text-light: #ffffff;
 
@@ -243,10 +243,21 @@ html[data-lc-ui="ui-notion"] body {
   padding: 4px 8px 3px;
   letter-spacing: 0.01em;
 }
+.nt-space-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: 5px;
+}
+.nt-space-head:hover {
+  background: var(--hover);
+}
 .nt-space-toggle {
   display: flex;
   align-items: center;
   gap: 5px;
+  flex: 1;
+  min-width: 0;
   width: 100%;
   border: 0;
   background: transparent;
@@ -260,9 +271,20 @@ html[data-lc-ui="ui-notion"] body {
   cursor: pointer;
   text-transform: capitalize;
 }
-.nt-space-toggle:hover {
-  background: var(--hover);
+.nt-space-head:hover .nt-space-toggle,
+.nt-space-head:focus-within .nt-space-toggle {
   color: var(--text);
+  padding-right: 26px;
+}
+.nt-space-add {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.nt-space-head:hover .nt-space-add,
+.nt-space-head:focus-within .nt-space-add {
+  opacity: 1;
 }
 
 /* Nested page tree */
@@ -359,8 +381,17 @@ html[data-lc-ui="ui-notion"] body {
 }
 
 .nt-ws-head,
+.nt-space-switch-wrap,
 .nt-side-actions {
   flex-shrink: 0;
+}
+.nt-space-switch-wrap {
+  padding: 2px 4px 6px;
+}
+.nt-space-select {
+  width: 100%;
+  max-width: none;
+  background: var(--bg);
 }
 #nt-fav-sec {
   flex-shrink: 0;
@@ -532,6 +563,49 @@ html[data-lc-ui="ui-notion"] body {
   margin: 4px 0 14px;
   color: var(--text);
   overflow-wrap: anywhere;
+}
+.nt-edit-title {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+  padding: 4px 0 8px;
+}
+.nt-edit-title:focus {
+  outline: none;
+  border-bottom-color: var(--text);
+}
+.nt-edit-body {
+  min-height: 320px;
+  line-height: 1.55;
+}
+.nt-more-opts {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface, transparent);
+}
+.nt-more-opts summary {
+  padding: 8px 12px;
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.nt-more-opts[open] summary {
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+}
+.nt-more-opts-body {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .nt-props {
@@ -864,4 +938,163 @@ html[data-lc-ui="ui-notion"] body {
   .nt-hide-mobile {
     display: none;
   }
+}
+
+/* --- UX overhaul additions --- */
+.nt-new-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.nt-new-row .nt-side-btn {
+  flex: 1;
+  min-width: 0;
+}
+.nt-tpl-btn {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+.nt-trash-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--subtle);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 6px;
+  line-height: 1.5;
+}
+.nt-trash-badge:empty {
+  display: none;
+}
+.nt-tree-more {
+  opacity: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  cursor: pointer;
+  flex-shrink: 0;
+  font-size: 13px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.nt-tree-row:hover .nt-tree-more,
+.nt-tree-row:focus-within .nt-tree-more,
+.nt-tree-row.is-active .nt-tree-more,
+.nt-space-head:hover .nt-tree-more,
+.nt-space-head:focus-within .nt-tree-more {
+  opacity: 0.9;
+}
+.nt-tree-more:hover {
+  background: var(--subtle);
+  color: var(--text);
+}
+@media (hover: none) {
+  .nt-tree-more {
+    opacity: 0.65;
+  }
+}
+.nt-tree-row.is-drop-target,
+.nt-space-head.is-drop-target {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  background: var(--hover);
+}
+.nt-doc-icon-btn {
+  border: 0;
+  background: transparent;
+  padding: 2px 6px;
+  margin-left: -6px;
+  border-radius: 8px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 52px;
+  line-height: 1.1;
+  color: inherit;
+}
+.nt-doc-icon-btn:hover {
+  background: var(--hover);
+}
+.nt-cover + .nt-doc-shell .nt-doc-icon-btn {
+  width: 72px;
+  height: 72px;
+  padding: 0;
+  margin-left: 0;
+  border-radius: 14px;
+  background: var(--bg);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+  font-size: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.nt-doc-hover-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  opacity: 0.55;
+  transition: opacity 120ms ease;
+}
+.nt-doc-col:hover .nt-doc-hover-bar,
+.nt-doc-col:focus-within .nt-doc-hover-bar {
+  opacity: 1;
+}
+.nt-doc-title[data-editable="1"] {
+  cursor: text;
+}
+.nt-doc-title[data-editable="1"]:hover {
+  background: color-mix(in srgb, var(--hover) 60%, transparent);
+  border-radius: 6px;
+}
+.nt-subcard-wrap {
+  position: relative;
+  display: flex;
+}
+.nt-subcard-wrap .nt-subcard {
+  flex: 1;
+  min-width: 0;
+  padding-right: 32px;
+}
+.nt-subcard-more {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  opacity: 0;
+}
+.nt-subcard-wrap:hover .nt-subcard-more,
+.nt-subcard-wrap:focus-within .nt-subcard-more {
+  opacity: 0.9;
+}
+@media (hover: none) {
+  .nt-subcard-more {
+    opacity: 0.7;
+  }
+}
+.nt-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+.nt-filter-row .lc-input {
+  flex: 1 1 220px;
+  max-width: 380px;
+}
+.nt-mp-card {
+  position: relative;
+}
+.nt-row-more-btn {
+  opacity: 0.75;
+}
+.nt-row-more-btn:hover {
+  opacity: 1;
 }

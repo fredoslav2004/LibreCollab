@@ -25,5 +25,12 @@
   ],
   "optionalRequires": [],
   "server": "server.ts",
-  "tags": ["rbac", "roles", "permissions", "admin"]
+  "tags": [
+    "rbac",
+    "roles",
+    "permissions",
+    "admin"
+  ],
+  "core": true,
+  "defaultEnabled": true
 }

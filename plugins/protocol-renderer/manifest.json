@@ -16,5 +16,12 @@
   "requires": [],
   "optionalRequires": [],
   "server": "server.ts",
-  "tags": ["renderer", "mime", "media-type", "protocol"]
+  "tags": [
+    "renderer",
+    "mime",
+    "media-type",
+    "protocol"
+  ],
+  "core": true,
+  "defaultEnabled": false
 }

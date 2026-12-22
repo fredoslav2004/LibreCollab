@@ -21,5 +21,12 @@
   ],
   "optionalRequires": [],
   "server": "server.ts",
-  "tags": ["events", "sse", "realtime", "redis"]
+  "tags": [
+    "events",
+    "sse",
+    "realtime",
+    "redis"
+  ],
+  "core": true,
+  "defaultEnabled": false
 }

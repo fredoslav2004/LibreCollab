@@ -17,5 +17,12 @@
   "optionalRequires": [],
   "server": "server.ts",
   "system": true,
-  "tags": ["redis", "cache", "pubsub", "storage"]
+  "tags": [
+    "redis",
+    "cache",
+    "pubsub",
+    "storage"
+  ],
+  "core": true,
+  "defaultEnabled": true
 }

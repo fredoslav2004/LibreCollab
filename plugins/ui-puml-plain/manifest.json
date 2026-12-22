@@ -22,5 +22,14 @@
   ],
   "client": "client.ts",
   "clientStyles": "styles.css",
-  "tags": ["ui", "shell", "plantuml", "monochrome", "plain", "wireframe"]
+  "tags": [
+    "ui",
+    "shell",
+    "plantuml",
+    "monochrome",
+    "plain",
+    "wireframe"
+  ],
+  "core": true,
+  "defaultEnabled": false
 }

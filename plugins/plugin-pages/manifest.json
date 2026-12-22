@@ -31,5 +31,13 @@
   ],
   "server": "server.ts",
   "client": "client.ts",
-  "tags": ["pages", "docs", "wiki", "spaces", "format-agnostic"]
+  "tags": [
+    "pages",
+    "docs",
+    "wiki",
+    "spaces",
+    "format-agnostic"
+  ],
+  "core": true,
+  "defaultEnabled": false
 }

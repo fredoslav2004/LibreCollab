@@ -159,7 +159,9 @@
   color: var(--muted);
   font-size: 12px;
   font-family: var(--font-mono);
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   margin-top: 2px;
   line-height: 1.4;
 }
@@ -193,6 +195,7 @@
   overflow-wrap: anywhere;
 }
 .lc-doc-body { max-width: 78ch; min-width: 0; }
+.lc-doc-body:has(> .lc-editor) { max-width: none; }
 .lc-doc-body > * { min-width: 0; }
 
 @media (max-width: 820px) {

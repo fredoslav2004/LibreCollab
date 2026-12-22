@@ -1,0 +1,46 @@
+{
+  "id": "protocol-spaces",
+  "name": "Workspace Spaces Protocol",
+  "version": "1.0.0",
+  "description": "Top-level workspace spaces (e.g. experimenting, real) separating content stores, with REST API, MCP tools, and management UI",
+  "category": "protocol",
+  "author": "LibreCollab",
+  "license": "MIT",
+  "provides": [
+    {
+      "capability": "protocol.spaces",
+      "version": "1.0.0",
+      "description": "Top-level persistent spaces registry over PostgreSQL"
+    }
+  ],
+  "requires": [
+    {
+      "capability": "storage.postgres",
+      "range": "^1.0.0"
+    }
+  ],
+  "optionalRequires": [
+    {
+      "capability": "protocol.identity",
+      "range": "^1.0.0"
+    },
+    {
+      "capability": "protocol.events",
+      "range": "^1.0.0"
+    },
+    {
+      "capability": "protocol.mcp",
+      "range": "^1.0.0"
+    }
+  ],
+  "server": "server.ts",
+  "client": "client.ts",
+  "tags": [
+    "spaces",
+    "workspaces",
+    "protocol",
+    "isolation"
+  ],
+  "core": true,
+  "defaultEnabled": false
+}

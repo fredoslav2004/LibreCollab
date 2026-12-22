@@ -22,5 +22,13 @@
   "optionalRequires": [],
   "server": "server.ts",
   "client": "client.ts",
-  "tags": ["mcp", "ai", "tools", "streamable-http", "plugins"]
+  "tags": [
+    "mcp",
+    "ai",
+    "tools",
+    "streamable-http",
+    "plugins"
+  ],
+  "core": true,
+  "defaultEnabled": false
 }

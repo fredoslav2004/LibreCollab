@@ -21,5 +21,12 @@
   ],
   "optionalRequires": [],
   "server": "server.ts",
-  "tags": ["blob", "binary", "storage", "format-agnostic"]
+  "tags": [
+    "blob",
+    "binary",
+    "storage",
+    "format-agnostic"
+  ],
+  "core": true,
+  "defaultEnabled": false
 }

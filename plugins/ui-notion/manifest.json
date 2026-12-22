@@ -22,5 +22,14 @@
   ],
   "client": "client.ts",
   "clientStyles": "styles.css",
-  "tags": ["ui", "shell", "notion", "wiki", "docs", "tree"]
+  "tags": [
+    "ui",
+    "shell",
+    "notion",
+    "wiki",
+    "docs",
+    "tree"
+  ],
+  "core": true,
+  "defaultEnabled": false
 }

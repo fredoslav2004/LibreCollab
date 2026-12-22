@@ -13,10 +13,76 @@ function slugify(text: string): string {
   );
 }
 
+function toggleTaskInMarkdown(src: string, targetIndex: number, checked: boolean): string {
+  const lines = String(src || '').split('\n');
+  let inFence = false;
+  let fenceChar = '';
+  let idx = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const fenceMatch = line.match(/^\s*(`{3,}|~{3,})/);
+    if (fenceMatch) {
+      const ch = fenceMatch[1][0];
+      if (!inFence) {
+        inFence = true;
+        fenceChar = ch;
+      } else if (ch === fenceChar) {
+        inFence = false;
+      }
+      continue;
+    }
+    if (inFence) continue;
+    const taskMatch = line.match(/^(\s*(?:[-*+]|\d+[.)])\s+\[)([ xX])(\])/);
+    if (taskMatch) {
+      if (idx === targetIndex) {
+        lines[i] = line.replace(
+          /^(\s*(?:[-*+]|\d+[.)])\s+\[)([ xX])(\])/,
+          `$1${checked ? 'x' : ' '}$3`,
+        );
+        return lines.join('\n');
+      }
+      idx++;
+    }
+  }
+  return src;
+}
+
+function tableToCsv(table: HTMLTableElement): string {
+  const escCell = (s: string) => {
+    const v = String(s ?? '').replace(/\s+/g, ' ').trim();
+    return /[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+  };
+  return Array.from(table.querySelectorAll('tr'))
+    .map((tr) => Array.from(tr.querySelectorAll('th,td')).map((c) => escCell(c.textContent || '')).join(','))
+    .join('\n');
+}
+
+function tableToMarkdown(table: HTMLTableElement): string {
+  const rows = Array.from(table.querySelectorAll('tr')).map((tr) =>
+    Array.from(tr.querySelectorAll('th,td')).map((c) => String(c.textContent || '').replace(/\|/g, '\\|').trim()),
+  );
+  if (!rows.length) return '';
+  const cols = rows[0].length;
+  const out = [`| ${rows[0].join(' | ')} |`, `| ${Array(cols).fill('---').join(' | ')} |`];
+  for (let i = 1; i < rows.length; i++) {
+    out.push(`| ${rows[i].join(' | ')} |`);
+  }
+  return out.join('\n');
+}
+
 export function mount(api: any) {
   api.registerRenderer('text/markdown', {
     label: 'Markdown',
-    render: async (source: string, container: HTMLElement) => {
+    render: async (source: string, container: HTMLElement, item?: any) => {
+      let currentSource = String(source || '');
+      let currentVersion = item?.version;
+      const interactive = Boolean(
+        item?.id &&
+        container.dataset.readonly !== '1' &&
+        api.hasPermission?.('content.write') &&
+        typeof api.patchContent === 'function',
+      );
+
       const slugCounts = new Map<string, number>();
       const renderer = new marked.Renderer();
 
@@ -43,7 +109,7 @@ export function mount(api: any) {
         return origCode(token);
       };
 
-      const html = marked.parse(source || '', { renderer, gfm: true, breaks: false }) as string;
+      const html = marked.parse(currentSource, { renderer, gfm: true, breaks: false }) as string;
       container.className = 'lc-prose';
       const wrapper = document.createElement('div');
       wrapper.innerHTML = DOMPurify.sanitize(html, {
@@ -71,10 +137,18 @@ export function mount(api: any) {
         ],
       });
 
-      // Security hardening: only allow disabled checkboxes for GFM task lists
+      // Security hardening: only allow checkboxes for GFM task lists; interactive when writable
+      let taskIdx = 0;
       wrapper.querySelectorAll('input').forEach((inp) => {
         if ((inp.getAttribute('type') || '').toLowerCase() !== 'checkbox') {
           inp.remove();
+          return;
+        }
+        const myIdx = taskIdx++;
+        inp.setAttribute('data-task-idx', String(myIdx));
+        inp.classList.add('lc-task-check');
+        if (interactive) {
+          inp.removeAttribute('disabled');
         } else {
           inp.setAttribute('disabled', '');
         }
@@ -93,6 +167,75 @@ export function mount(api: any) {
       });
 
       container.replaceChildren(...wrapper.childNodes);
+
+      // Wire interactive GFM task checkboxes
+      if (interactive) {
+        let saveChain = Promise.resolve();
+        container.querySelectorAll<HTMLInputElement>('input[data-task-idx]').forEach((inp) => {
+          inp.addEventListener('change', () => {
+            const idx = Number(inp.getAttribute('data-task-idx'));
+            const nextChecked = inp.checked;
+            inp.disabled = true;
+            saveChain = saveChain.then(async () => {
+              const prevSource = currentSource;
+              const nextSource = toggleTaskInMarkdown(currentSource, idx, nextChecked);
+              if (nextSource === currentSource) {
+                inp.disabled = false;
+                return;
+              }
+              try {
+                const updated = await api.patchContent(item.id, {
+                  bodyText: nextSource,
+                  expectedVersion: currentVersion,
+                });
+                currentSource = updated?.bodyText ?? nextSource;
+                if (updated?.version !== undefined) currentVersion = updated.version;
+                item.bodyText = currentSource;
+                if (updated?.version !== undefined) item.version = updated.version;
+                api.announce?.(nextChecked ? 'Task marked complete' : 'Task marked incomplete');
+              } catch (err: any) {
+                currentSource = prevSource;
+                inp.checked = !nextChecked;
+                api.toast(err?.message || String(err), true);
+              } finally {
+                inp.disabled = false;
+              }
+            });
+          });
+        });
+      }
+
+      // Context menus for headings and tables
+      if (typeof api.bindContextMenu === 'function') {
+        container.querySelectorAll<HTMLElement>('h1[id], h2[id], h3[id], h4[id]').forEach((h) => {
+          api.bindContextMenu(h, () => [
+            {
+              label: 'Copy anchor link',
+              icon: '#',
+              onSelect: () => api.copyText(`#${h.id}`, `Copied #${h.id}`),
+            },
+            {
+              label: 'Copy heading text',
+              icon: '⧉',
+              onSelect: () => api.copyText(h.textContent?.trim() || '', 'Copied heading'),
+            },
+          ]);
+        });
+        container.querySelectorAll<HTMLTableElement>('table').forEach((table) => {
+          api.bindContextMenu(table, () => [
+            {
+              label: 'Copy table as CSV',
+              icon: '▤',
+              onSelect: () => api.copyText(tableToCsv(table), 'Copied table as CSV'),
+            },
+            {
+              label: 'Copy table as Markdown',
+              icon: '⊞',
+              onSelect: () => api.copyText(tableToMarkdown(table), 'Copied table as Markdown'),
+            },
+          ]);
+        });
+      }
 
       // Hydrate any embedded fenced blocks via registered block renderers
       const slots = container.querySelectorAll('.lc-block-slot');

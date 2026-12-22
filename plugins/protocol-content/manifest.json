@@ -31,8 +31,20 @@
     {
       "capability": "protocol.identity",
       "range": "^1.0.0"
+    },
+    {
+      "capability": "protocol.spaces",
+      "range": "^1.0.0"
     }
   ],
   "server": "server.ts",
-  "tags": ["content", "protocol", "format-agnostic", "revisions", "links"]
+  "tags": [
+    "content",
+    "protocol",
+    "format-agnostic",
+    "revisions",
+    "links"
+  ],
+  "core": true,
+  "defaultEnabled": false
 }

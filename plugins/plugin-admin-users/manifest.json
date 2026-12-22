@@ -26,5 +26,12 @@
     }
   ],
   "client": "client.ts",
-  "tags": ["users", "roles", "tokens", "admin"]
+  "tags": [
+    "users",
+    "roles",
+    "tokens",
+    "admin"
+  ],
+  "core": true,
+  "defaultEnabled": false
 }

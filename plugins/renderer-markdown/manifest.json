@@ -22,5 +22,11 @@
   "optionalRequires": [],
   "server": "server.ts",
   "client": "client.ts",
-  "tags": ["markdown", "renderer", "text/markdown"]
+  "tags": [
+    "markdown",
+    "renderer",
+    "text/markdown"
+  ],
+  "core": true,
+  "defaultEnabled": false
 }

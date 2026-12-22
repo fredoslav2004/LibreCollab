@@ -17,5 +17,12 @@
   "optionalRequires": [],
   "server": "server.ts",
   "system": true,
-  "tags": ["database", "postgres", "storage", "sql"]
+  "tags": [
+    "database",
+    "postgres",
+    "storage",
+    "sql"
+  ],
+  "core": true,
+  "defaultEnabled": true
 }

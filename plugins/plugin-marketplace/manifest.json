@@ -21,5 +21,12 @@
   ],
   "optionalRequires": [],
   "client": "client.ts",
-  "tags": ["marketplace", "admin", "plugins", "graph"]
+  "tags": [
+    "marketplace",
+    "admin",
+    "plugins",
+    "graph"
+  ],
+  "core": true,
+  "defaultEnabled": true
 }

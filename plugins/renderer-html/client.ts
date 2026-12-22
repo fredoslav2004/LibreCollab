@@ -39,6 +39,7 @@ function renderSandboxedHtml(api: any, source: string, container: HTMLElement, d
         </select>
         <button type="button" class="lc-btn lc-btn-sm lc-btn-active" data-act="preview">Preview</button>
         <button type="button" class="lc-btn lc-btn-sm" data-act="source">Source</button>
+        <button type="button" class="lc-btn lc-btn-sm" data-act="copy">Copy</button>
         <button type="button" class="lc-btn lc-btn-sm" data-act="reload">Reload</button>
       </div>
     </div>
@@ -50,6 +51,8 @@ function renderSandboxedHtml(api: any, source: string, container: HTMLElement, d
   const sourceBtn = container.querySelector('[data-act="source"]') as HTMLButtonElement;
   const heightSel = container.querySelector('[data-act="height"]') as HTMLSelectElement;
   const reloadBtn = container.querySelector('[data-act="reload"]') as HTMLButtonElement;
+  const copyBtn = container.querySelector('[data-act="copy"]') as HTMLButtonElement;
+  const barEl = container.querySelector('.lc-widget-bar') as HTMLElement;
 
   const paint = () => {
     previewBtn.classList.toggle('lc-btn-active', viewMode === 'preview');
@@ -93,6 +96,12 @@ function renderSandboxedHtml(api: any, source: string, container: HTMLElement, d
     viewMode = 'preview';
     paint();
   });
+  copyBtn.addEventListener('click', () => api.copyText(raw, 'Copied HTML source'));
+  api.bindContextMenu?.(barEl, () => [
+    { label: 'Copy HTML source', icon: '⧉', onSelect: () => api.copyText(raw, 'Copied HTML source') },
+    { label: viewMode === 'source' ? 'Show preview' : 'Show source', icon: '<>', onSelect: () => { viewMode = viewMode === 'source' ? 'preview' : 'source'; paint(); } },
+    { label: 'Reload preview', icon: '↻', onSelect: () => { viewMode = 'preview'; paint(); } },
+  ]);
 
   paint();
 }
@@ -112,4 +121,15 @@ export function mount(api: any) {
   api.registerBlockRenderer('html-live', (src: string, el: HTMLElement) =>
     renderSandboxedHtml(api, src, el, 360),
   );
+  api.registerTemplate?.({
+    id: 'html-widget',
+    label: 'HTML widget',
+    description: 'Sandboxed interactive HTML/CSS/JS card.',
+    icon: '◰',
+    category: 'Widgets',
+    order: 80,
+    mediaType: 'text/vnd.librecollab.widget+html',
+    title: 'Interactive Widget',
+    bodyText: `<div style="font-family:system-ui;padding:20px;max-width:420px;border:1px solid #d0d7de;border-radius:10px">\n  <h2 style="margin:0 0 8px">Counter Widget</h2>\n  <p style="color:#57606a;margin:0 0 12px">Runs safely in an opaque sandbox iframe.</p>\n  <button id="btn" style="padding:8px 14px;border-radius:6px;border:1px solid #1f6feb;background:#1f6feb;color:#fff;cursor:pointer">Clicks: 0</button>\n</div>\n<script>\n  let n = 0;\n  document.getElementById('btn').onclick = (e) => { e.target.textContent = 'Clicks: ' + (++n); };\n</script>\n`,
+  });
 }

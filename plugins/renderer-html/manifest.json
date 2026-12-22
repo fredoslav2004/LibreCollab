@@ -22,5 +22,12 @@
   "optionalRequires": [],
   "server": "server.ts",
   "client": "client.ts",
-  "tags": ["html", "sandbox", "widget", "renderer"]
+  "tags": [
+    "html",
+    "sandbox",
+    "widget",
+    "renderer"
+  ],
+  "core": true,
+  "defaultEnabled": false
 }

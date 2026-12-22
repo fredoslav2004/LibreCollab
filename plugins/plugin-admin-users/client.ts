@@ -32,7 +32,7 @@ export function mount(api: any) {
               <tbody>
                 ${(tokData.tokens || [])
                   .map(
-                    (t: any) => `<tr>
+                    (t: any) => `<tr data-tok-row="${api.esc(t.id)}">
                       <td data-label="Label">${api.esc(t.name)}</td>
                       <td data-label="Prefix"><code class="lc-code-inline">${api.esc(t.prefix)}...</code></td>
                       <td data-label="User">${api.esc(t.email)}</td>
@@ -62,7 +62,7 @@ export function mount(api: any) {
                       ${(userData.users || [])
                         .map((u: any) => {
                           const assigned: string[] = roleData.assignments?.[u.id] || (u.isOwner ? ['owner'] : ['editor']);
-                          return `<tr>
+                          return `<tr data-user-row="${api.esc(u.id)}">
                             <td data-label="Name">${api.esc(u.name)}</td>
                             <td data-label="Email">${api.esc(u.email)}</td>
                             <td data-label="Roles">
@@ -97,7 +97,7 @@ export function mount(api: any) {
                     <tbody>
                       ${(roleData.roles || [])
                         .map(
-                          (r: any) => `<tr>
+                          (r: any) => `<tr data-role-row="${api.esc(r.id)}">
                             <td data-label="Role"><strong>${api.esc(r.name)}</strong> <div class="lc-muted lc-mono">${api.esc(r.id)}</div></td>
                             <td data-label="Permissions"><div class="lc-chips">${(r.permissions || []).map((p: string) => `<code class="lc-code-inline">${api.esc(p)}</code>`).join('')}</div></td>
                             <td data-label="Description">${api.esc(r.description || '')}</td>
@@ -125,16 +125,64 @@ export function mount(api: any) {
           });
           await render();
           const reveal = body.querySelector('#ac-tok-reveal') as HTMLElement;
+          const secret = String(res.token.token || '');
           reveal.hidden = false;
-          reveal.innerHTML = `Copy this token now (shown once): <code class="lc-code-inline">${api.esc(res.token.token)}</code>`;
+          reveal.innerHTML = `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span>Copy this token now (shown once):</span><code class="lc-code-inline">${api.esc(secret)}</code><button type="button" class="lc-btn lc-btn-sm lc-btn-primary" id="ac-copy-tok">Copy token</button></div>`;
+          reveal.querySelector('#ac-copy-tok')?.addEventListener('click', () => void api.copyText(secret, 'Copied bearer token'));
         });
 
-        body.querySelectorAll('[data-del-tok]').forEach((btn) => {
-          btn.addEventListener('click', async () => {
-            await api.fetchJson(`/api/tokens/${encodeURIComponent(btn.getAttribute('data-del-tok')!)}`, { method: 'DELETE' });
-            api.toast('Revoked token');
-            await render();
+        const revokeToken = async (t: any) => {
+          const ok = await api.confirm({
+            title: `Revoke token "${t.name}"?`,
+            message: 'Any MCP client or script using this token will lose access immediately.',
+            confirmLabel: 'Revoke token',
+            danger: true,
           });
+          if (!ok) return;
+          await api.fetchJson(`/api/tokens/${encodeURIComponent(t.id)}`, { method: 'DELETE' });
+          api.toast('Revoked token');
+          await render();
+        };
+        const deleteUser = async (u: any) => {
+          const ok = await api.confirm({
+            title: `Delete user "${u.email}"?`,
+            message: 'This user account will be removed and signed out.',
+            confirmLabel: 'Delete user',
+            danger: true,
+          });
+          if (!ok) return;
+          await api.fetchJson(`/api/users/${encodeURIComponent(u.id)}`, { method: 'DELETE' });
+          api.toast('Deleted user');
+          await render();
+        };
+        const deleteRole = async (r: any) => {
+          const ok = await api.confirm({
+            title: `Delete role "${r.name}"?`,
+            message: `Role ID "${r.id}" will be removed from all users.`,
+            confirmLabel: 'Delete role',
+            danger: true,
+          });
+          if (!ok) return;
+          await api.fetchJson(`/api/roles/${encodeURIComponent(r.id)}`, { method: 'DELETE' });
+          api.toast('Deleted role');
+          await render();
+        };
+
+        body.querySelectorAll('[data-del-tok]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const t = (tokData.tokens || []).find((x: any) => x.id === btn.getAttribute('data-del-tok'));
+            if (t) void revokeToken(t);
+          });
+        });
+        body.querySelectorAll('[data-tok-row]').forEach((row) => {
+          const t = (tokData.tokens || []).find((x: any) => x.id === row.getAttribute('data-tok-row'));
+          if (!t) return;
+          api.bindContextMenu?.(row, () => [
+            { label: 'Copy token prefix', icon: '⧉', onSelect: () => api.copyText(t.prefix, 'Copied token prefix') },
+            { label: 'Copy scopes', icon: '🏷', onSelect: () => api.copyText((t.scopes || []).join(', '), 'Copied scopes') },
+            { separator: true },
+            { label: 'Revoke token', icon: '🗑', danger: true, onSelect: () => revokeToken(t) },
+          ], { skipSelector: 'button, input' });
         });
 
         body.querySelector('#ac-user-form')?.addEventListener('submit', async (e) => {
@@ -153,11 +201,19 @@ export function mount(api: any) {
         });
 
         body.querySelectorAll('[data-del-user]').forEach((btn) => {
-          btn.addEventListener('click', async () => {
-            await api.fetchJson(`/api/users/${encodeURIComponent(btn.getAttribute('data-del-user')!)}`, { method: 'DELETE' });
-            api.toast('Deleted user');
-            await render();
+          btn.addEventListener('click', () => {
+            const u = (userData.users || []).find((x: any) => x.id === btn.getAttribute('data-del-user'));
+            if (u) void deleteUser(u);
           });
+        });
+        body.querySelectorAll('[data-user-row]').forEach((row) => {
+          const u = (userData.users || []).find((x: any) => x.id === row.getAttribute('data-user-row'));
+          if (!u) return;
+          api.bindContextMenu?.(row, () => [
+            { label: 'Copy email', icon: '⧉', onSelect: () => api.copyText(u.email, 'Copied email') },
+            { separator: true, hidden: Boolean(u.isOwner) },
+            { label: 'Delete user', icon: '🗑', danger: true, hidden: Boolean(u.isOwner), onSelect: () => deleteUser(u) },
+          ], { skipSelector: 'button, input' });
         });
 
         body.querySelectorAll('[data-role-user]').forEach((input) => {
@@ -191,11 +247,20 @@ export function mount(api: any) {
         });
 
         body.querySelectorAll('[data-del-role]').forEach((btn) => {
-          btn.addEventListener('click', async () => {
-            await api.fetchJson(`/api/roles/${encodeURIComponent(btn.getAttribute('data-del-role')!)}`, { method: 'DELETE' });
-            api.toast('Deleted role');
-            await render();
+          btn.addEventListener('click', () => {
+            const r = (roleData.roles || []).find((x: any) => x.id === btn.getAttribute('data-del-role'));
+            if (r) void deleteRole(r);
           });
+        });
+        body.querySelectorAll('[data-role-row]').forEach((row) => {
+          const r = (roleData.roles || []).find((x: any) => x.id === row.getAttribute('data-role-row'));
+          if (!r) return;
+          api.bindContextMenu?.(row, () => [
+            { label: 'Copy role ID', icon: '⧉', onSelect: () => api.copyText(r.id, 'Copied role ID') },
+            { label: 'Copy permissions', icon: '🏷', onSelect: () => api.copyText((r.permissions || []).join(', '), 'Copied permissions') },
+            { separator: true, hidden: Boolean(r.system) },
+            { label: 'Delete role', icon: '🗑', danger: true, hidden: Boolean(r.system), onSelect: () => deleteRole(r) },
+          ], { skipSelector: 'button, input' });
         });
       };
 

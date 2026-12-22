@@ -22,5 +22,11 @@
   "optionalRequires": [],
   "server": "server.ts",
   "client": "client.ts",
-  "tags": ["mermaid", "diagrams", "renderer"]
+  "tags": [
+    "mermaid",
+    "diagrams",
+    "renderer"
+  ],
+  "core": true,
+  "defaultEnabled": false
 }

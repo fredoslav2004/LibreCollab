@@ -48,6 +48,10 @@ const NEW_PLUGIN_TEMPLATE = {
 export function mount(api: any) {
   const renderPluginManager = async (container: HTMLElement) => {
     let tab: 'installed' | 'marketplace' | 'capabilities' | 'graph' | 'logs' = 'installed';
+    let filterQuery = '';
+    let tierFilter: 'all' | 'core' | 'marketplace' | 'custom' = 'all';
+    let logLevelFilter = '';
+    let logSourceFilter = '';
 
     container.innerHTML = `
       <div class="lc-page-header">
@@ -56,8 +60,9 @@ export function mount(api: any) {
           <p class="lc-muted">Install, compose, swap, or author live plugins without rebuilding the container.</p>
         </div>
         <div class="lc-btn-group">
+          <button id="mp-setup-btn" class="lc-btn">Setup wizard</button>
           <button id="mp-create-btn" class="lc-btn lc-btn-primary">Create plugin</button>
-          <button id="mp-url-btn" class="lc-btn">Install from URL</button>
+          <button id="mp-url-btn" class="lc-btn">Install from GitHub / URL</button>
         </div>
       </div>
       <div class="lc-tabs" role="tablist" aria-label="Plugin management sections">
@@ -66,6 +71,9 @@ export function mount(api: any) {
         <button type="button" role="tab" aria-selected="false" class="lc-tab" data-tab="capabilities">Capabilities</button>
         <button type="button" role="tab" aria-selected="false" class="lc-tab" data-tab="graph">Dependency graph</button>
         <button type="button" role="tab" aria-selected="false" class="lc-tab" data-tab="logs">Logs</button>
+      </div>
+      <div id="mp-filter-wrap" style="margin-bottom:12px">
+        <input id="mp-filter" type="search" class="lc-input" placeholder="Filter plugins, capabilities, or categories…" aria-label="Filter plugins" style="max-width:380px" />
       </div>
       <div id="mp-body" class="lc-loading">Loading...</div>
 
@@ -85,6 +93,8 @@ export function mount(api: any) {
     `;
 
     const body = container.querySelector('#mp-body') as HTMLElement;
+    const filterWrap = container.querySelector('#mp-filter-wrap') as HTMLElement;
+    const filterInput = container.querySelector('#mp-filter') as HTMLInputElement;
     const dialog = container.querySelector('#mp-editor-dialog') as HTMLDialogElement;
     const form = container.querySelector('#mp-ed-form') as HTMLFormElement;
     const edTitle = container.querySelector('#mp-ed-title') as HTMLElement;
@@ -125,100 +135,200 @@ export function mount(api: any) {
         t.classList.toggle('is-active', active);
         t.setAttribute('aria-selected', active ? 'true' : 'false');
       });
+      filterWrap.hidden = tab === 'graph';
+      const q = filterQuery.trim().toLowerCase();
+
+      const runPluginAct = async (id: string, act: string) => {
+        try {
+          if (act === 'edit') return void (await openEditor(id));
+          if (act === 'delete') {
+            const ok = await api.confirm({
+              title: `Delete plugin "${id}"?`,
+              message: 'The plugin will be uninstalled and unloaded from the kernel.',
+              confirmLabel: 'Delete plugin',
+              danger: true,
+            });
+            if (!ok) return;
+            await api.fetchJson(`/api/kernel/plugins/${encodeURIComponent(id)}`, { method: 'DELETE' });
+            api.toast(`Deleted ${id}`);
+          } else {
+            await api.fetchJson(`/api/kernel/plugins/${encodeURIComponent(id)}/${act}`, { method: 'POST' });
+            api.toast(`${act}d ${id}`);
+          }
+          await api.reloadShellPlugins();
+          await loadTab();
+        } catch (err: any) {
+          api.toast(err.message, true);
+        }
+      };
 
       if (tab === 'installed') {
         const data = await api.fetchJson('/api/kernel/plugins');
-        const plugins: any[] = data.plugins || [];
-        body.innerHTML = `<div class="lc-table-panel"><div class="lc-table-wrap" tabindex="0" role="region" aria-label="Installed plugins"><table class="lc-table lc-table-responsive">
+        const allPlugins: any[] = data.plugins || [];
+        const plugins = allPlugins.filter((p) => {
+          const isCore = Boolean(p.manifest.core || p.source === 'stdlib');
+          if (tierFilter === 'core' && !isCore) return false;
+          if (tierFilter === 'marketplace' && p.source !== 'marketplace') return false;
+          if (tierFilter === 'custom' && p.source !== 'custom') return false;
+          if (q) {
+            const hay = `${p.id} ${p.manifest.name} ${p.manifest.category} ${p.manifest.description || ''} ${p.status} ${isCore ? 'core' : p.source} ${(p.manifest.provides || []).map((c: any) => c.capability).join(' ')}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+        const tierCounts = {
+          all: allPlugins.length,
+          core: allPlugins.filter((p) => Boolean(p.manifest.core || p.source === 'stdlib')).length,
+          marketplace: allPlugins.filter((p) => p.source === 'marketplace').length,
+          custom: allPlugins.filter((p) => p.source === 'custom').length,
+        };
+        const tierBadge = (p: any) => {
+          if (p.manifest.system) return `<span class="lc-tag" title="Required by kernel bootstrap">core · essential</span>`;
+          if (p.manifest.core || p.source === 'stdlib') return `<span class="lc-tag" title="Bundled with LibreCollab core">core</span>`;
+          if (p.source === 'marketplace') return `<span class="lc-tag">marketplace</span>`;
+          return `<span class="lc-tag">custom</span>`;
+        };
+        body.innerHTML = `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
+          ${(['all', 'core', 'marketplace', 'custom'] as const)
+            .map(
+              (t) => `<button type="button" class="lc-btn lc-btn-sm ${tierFilter === t ? 'lc-btn-primary' : ''}" data-tier="${t}">${t === 'all' ? 'All' : t[0].toUpperCase() + t.slice(1)} (${tierCounts[t]})</button>`,
+            )
+            .join('')}
+        </div>
+        <div class="lc-table-panel"><div class="lc-table-wrap" tabindex="0" role="region" aria-label="Installed plugins"><table class="lc-table lc-table-responsive">
           <thead><tr><th>Plugin</th><th>Category</th><th>Status</th><th>Provides</th><th>Requires</th><th>Actions</th></tr></thead>
           <tbody>
-            ${plugins
-              .map(
-                (p) => `<tr>
-                  <td data-label="Plugin">
-                    <div class="lc-strong">${api.esc(p.manifest.name)} <span class="lc-muted">v${api.esc(p.manifest.version)}</span></div>
-                    <div class="lc-muted">${api.esc(p.id)} · rev ${p.revision}</div>
-                    ${p.error ? `<div class="lc-error-inline">${api.esc(p.error)}</div>` : ''}
-                  </td>
-                  <td data-label="Category"><span class="lc-tag">${api.esc(p.manifest.category)}</span></td>
-                  <td data-label="Status"><span class="lc-status lc-status-${api.esc(p.status)}">${api.esc(p.status)}</span></td>
-                  <td data-label="Provides"><div class="lc-chips">${p.manifest.provides.map((c: any) => `<code class="lc-code-inline">${api.esc(c.capability)}</code>`).join('') || '<span class="lc-muted">none</span>'}</div></td>
-                  <td data-label="Requires"><div class="lc-chips">${[...p.manifest.requires, ...p.manifest.optionalRequires].map((r: any) => `<code class="lc-code-inline">${api.esc(r.capability)}</code>`).join('') || '<span class="lc-muted">none</span>'}</div></td>
-                  <td data-label="Actions" class="lc-cell-actions">
-                    <div class="lc-actions-group">
-                      <button type="button" class="lc-btn lc-btn-sm" data-act="edit" data-id="${api.esc(p.id)}">Edit</button>
-                      <button type="button" class="lc-btn lc-btn-sm" data-act="reload" data-id="${api.esc(p.id)}">Reload</button>
-                      <button type="button" class="lc-btn lc-btn-sm" data-act="${p.enabled ? 'disable' : 'enable'}" data-id="${api.esc(p.id)}">${p.enabled ? 'Disable' : 'Enable'}</button>
-                      ${!p.manifest.system ? `<button type="button" class="lc-btn lc-btn-sm lc-btn-danger" data-act="delete" data-id="${api.esc(p.id)}">Delete</button>` : ''}
-                    </div>
-                  </td>
-                </tr>`,
-              )
-              .join('')}
+            ${
+              plugins.length === 0
+                ? `<tr><td colspan="6" class="lc-muted" style="text-align:center;padding:20px">No installed plugins match "${api.esc(filterQuery)}".</td></tr>`
+                : plugins
+                    .map(
+                      (p) => `<tr data-plugin-row="${api.esc(p.id)}">
+                        <td data-label="Plugin">
+                          <div class="lc-strong">${api.esc(p.manifest.name)} <span class="lc-muted">v${api.esc(p.manifest.version)}</span> ${tierBadge(p)}</div>
+                          <div class="lc-muted">${api.esc(p.id)} · rev ${p.revision}</div>
+                          ${p.error ? `<div class="lc-error-inline">${api.esc(p.error)}</div>` : ''}
+                        </td>
+                        <td data-label="Category"><span class="lc-tag">${api.esc(p.manifest.category)}</span></td>
+                        <td data-label="Status"><span class="lc-status lc-status-${api.esc(p.status)}">${api.esc(p.status)}</span></td>
+                        <td data-label="Provides"><div class="lc-chips">${p.manifest.provides.map((c: any) => `<code class="lc-code-inline">${api.esc(c.capability)}</code>`).join('') || '<span class="lc-muted">none</span>'}</div></td>
+                        <td data-label="Requires"><div class="lc-chips">${[...p.manifest.requires, ...p.manifest.optionalRequires].map((r: any) => `<code class="lc-code-inline">${api.esc(r.capability)}</code>`).join('') || '<span class="lc-muted">none</span>'}</div></td>
+                        <td data-label="Actions" class="lc-cell-actions">
+                          <div class="lc-actions-group">
+                            <button type="button" class="lc-btn lc-btn-sm" data-act="edit" data-id="${api.esc(p.id)}">Edit</button>
+                            <button type="button" class="lc-btn lc-btn-sm" data-act="${p.enabled ? 'disable' : 'enable'}" data-id="${api.esc(p.id)}">${p.enabled ? 'Disable' : 'Enable'}</button>
+                            <button type="button" class="lc-row-more" data-plugin-more="${api.esc(p.id)}" aria-label="More actions for ${api.esc(p.id)}" title="More actions">⋯</button>
+                          </div>
+                        </td>
+                      </tr>`,
+                    )
+                    .join('')
+            }
           </tbody>
         </table></div></div>`;
 
+        const buildPluginMenu = (p: any) => [
+          { label: 'Edit source', icon: '✎', onSelect: () => runPluginAct(p.id, 'edit') },
+          { label: 'Reload plugin', icon: '↻', onSelect: () => runPluginAct(p.id, 'reload') },
+          { label: p.enabled ? 'Disable plugin' : 'Enable plugin', icon: p.enabled ? '⊘' : '✓', onSelect: () => runPluginAct(p.id, p.enabled ? 'disable' : 'enable') },
+          { label: 'Copy plugin ID', icon: '⧉', onSelect: () => api.copyText(p.id, `Copied "${p.id}"`) },
+          { separator: true, hidden: Boolean(p.manifest.system) },
+          { label: 'Delete plugin', icon: '🗑', danger: true, hidden: Boolean(p.manifest.system), onSelect: () => runPluginAct(p.id, 'delete') },
+        ];
+
+        body.querySelectorAll('[data-tier]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            tierFilter = btn.getAttribute('data-tier') as any;
+            void loadTab();
+          });
+        });
         body.querySelectorAll('[data-act]').forEach((btn) => {
-          btn.addEventListener('click', async () => {
-            const id = btn.getAttribute('data-id')!;
-            const act = btn.getAttribute('data-act')!;
-            try {
-              if (act === 'edit') return void (await openEditor(id));
-              if (act === 'delete') {
-                if (!confirm(`Delete plugin "${id}"?`)) return;
-                await api.fetchJson(`/api/kernel/plugins/${encodeURIComponent(id)}`, { method: 'DELETE' });
-                api.toast(`Deleted ${id}`);
-              } else {
-                await api.fetchJson(`/api/kernel/plugins/${encodeURIComponent(id)}/${act}`, { method: 'POST' });
-                api.toast(`${act}d ${id}`);
-              }
-              await api.reloadShellPlugins();
-              await loadTab();
-            } catch (err: any) {
-              api.toast(err.message, true);
-            }
+          btn.addEventListener('click', () => void runPluginAct(btn.getAttribute('data-id')!, btn.getAttribute('data-act')!));
+        });
+        body.querySelectorAll('[data-plugin-row]').forEach((row) => {
+          const p = plugins.find((x) => x.id === row.getAttribute('data-plugin-row'));
+          if (p) api.bindContextMenu?.(row, () => buildPluginMenu(p), { skipSelector: 'button' });
+        });
+        body.querySelectorAll('[data-plugin-more]').forEach((btn) => {
+          btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            const p = plugins.find((x) => x.id === btn.getAttribute('data-plugin-more'));
+            if (p) api.showContextMenu(btn, buildPluginMenu(p), { alignEnd: true });
           });
         });
       } else if (tab === 'marketplace') {
         const data = await api.fetchJson('/api/kernel/marketplace');
-        const items: any[] = data.items || [];
-        body.innerHTML = `<div class="lc-grid">${items
-          .map(
-            (item) => `<div class="lc-panel">
-              <div class="lc-card-head">
-                <h3>${api.esc(item.name)} <span class="lc-muted">v${api.esc(item.version)}</span></h3>
-                <span class="lc-tag">${api.esc(item.category)}</span>
-              </div>
-              <p class="lc-muted">${api.esc(item.description)}</p>
-              <div class="lc-chip-row">
-                ${(item.provides || []).map((c: any) => `<code class="lc-code-inline">provides ${api.esc(c.capability)}</code>`).join('')}
-                ${(item.requires || []).map((r: any) => `<code class="lc-code-inline">requires ${api.esc(r.capability)}</code>`).join('')}
-              </div>
-              <div class="lc-card-foot">
-                <button type="button" class="lc-btn ${item.installed ? '' : 'lc-btn-primary'}" data-install="${api.esc(item.id)}">${item.installed ? (item.enabled ? 'Installed & active' : 'Enable plugin') : 'Install plugin'}</button>
-              </div>
-            </div>`,
-          )
-          .join('')}</div>`;
+        const allItems: any[] = data.items || [];
+        const items = q
+          ? allItems.filter((item) =>
+              `${item.id} ${item.name} ${item.description || ''} ${item.category} ${(item.provides || []).map((c: any) => c.capability).join(' ')}`
+                .toLowerCase()
+                .includes(q),
+            )
+          : allItems;
+        body.innerHTML =
+          items.length === 0
+            ? `<div class="lc-panel lc-empty-sm">No marketplace items match "${api.esc(filterQuery)}".</div>`
+            : `<div class="lc-grid">${items
+                .map(
+                  (item) => `<div class="lc-panel" data-mp-card="${api.esc(item.id)}">
+                    <div class="lc-card-head">
+                      <h3>${api.esc(item.name)} <span class="lc-muted">v${api.esc(item.version)}</span></h3>
+                      <div style="display:flex;align-items:center;gap:4px">
+                        <span class="lc-tag">${api.esc(item.category)}</span>
+                        <button type="button" class="lc-row-more" data-mp-more="${api.esc(item.id)}" aria-label="More actions for ${api.esc(item.name)}">⋯</button>
+                      </div>
+                    </div>
+                    <p class="lc-muted">${api.esc(item.description)}</p>
+                    <div class="lc-chip-row">
+                      ${(item.provides || []).map((c: any) => `<code class="lc-code-inline">provides ${api.esc(c.capability)}</code>`).join('')}
+                      ${(item.requires || []).map((r: any) => `<code class="lc-code-inline">requires ${api.esc(r.capability)}</code>`).join('')}
+                    </div>
+                    <div class="lc-card-foot">
+                      <button type="button" class="lc-btn ${item.installed ? '' : 'lc-btn-primary'}" data-install="${api.esc(item.id)}">${item.installed ? (item.enabled ? 'Installed & active' : 'Enable plugin') : 'Install plugin'}</button>
+                    </div>
+                  </div>`,
+                )
+                .join('')}</div>`;
+        const installItem = async (id: string) => {
+          try {
+            await api.fetchJson('/api/kernel/marketplace/install', {
+              method: 'POST',
+              body: JSON.stringify({ id }),
+            });
+            api.toast(`Installed ${id}`);
+            await api.reloadShellPlugins();
+            await loadTab();
+          } catch (err: any) {
+            api.toast(err.message, true);
+          }
+        };
+        const buildCardMenu = (item: any) => [
+          { label: item.installed ? (item.enabled ? 'Reinstall plugin' : 'Enable plugin') : 'Install plugin', icon: '↓', onSelect: () => installItem(item.id) },
+          { label: 'Copy plugin ID', icon: '⧉', onSelect: () => api.copyText(item.id, `Copied "${item.id}"`) },
+        ];
         body.querySelectorAll('[data-install]').forEach((btn) => {
-          btn.addEventListener('click', async () => {
-            const id = btn.getAttribute('data-install')!;
-            try {
-              await api.fetchJson('/api/kernel/marketplace/install', {
-                method: 'POST',
-                body: JSON.stringify({ id }),
-              });
-              api.toast(`Installed ${id}`);
-              await api.reloadShellPlugins();
-              await loadTab();
-            } catch (err: any) {
-              api.toast(err.message, true);
-            }
+          btn.addEventListener('click', () => void installItem(btn.getAttribute('data-install')!));
+        });
+        body.querySelectorAll('[data-mp-card]').forEach((card) => {
+          const item = items.find((x) => x.id === card.getAttribute('data-mp-card'));
+          if (item) api.bindContextMenu?.(card, () => buildCardMenu(item), { skipSelector: 'button' });
+        });
+        body.querySelectorAll('[data-mp-more]').forEach((btn) => {
+          btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            const item = items.find((x) => x.id === btn.getAttribute('data-mp-more'));
+            if (item) api.showContextMenu(btn, buildCardMenu(item), { alignEnd: true });
           });
         });
       } else if (tab === 'capabilities') {
         const data = await api.fetchJson('/api/kernel/capabilities');
-        const caps: any[] = data.capabilities || [];
+        const allCaps: any[] = data.capabilities || [];
+        const caps = q
+          ? allCaps.filter((c) =>
+              `${c.capability} ${c.activeProvider || ''} ${(c.consumers || []).join(' ')}`.toLowerCase().includes(q),
+            )
+          : allCaps;
         body.innerHTML = `<div class="lc-table-panel"><div class="lc-table-wrap" tabindex="0" role="region" aria-label="Capabilities"><table class="lc-table lc-table-responsive">
           <thead><tr><th>Capability</th><th>Active provider</th><th>Switch provider</th><th>Consumers</th></tr></thead>
           <tbody>
@@ -319,12 +429,46 @@ export function mount(api: any) {
           </div>
         `;
       } else if (tab === 'logs') {
-        const data = await api.fetchJson('/api/kernel/logs?limit=150');
+        const qs = new URLSearchParams({ limit: '250' });
+        if (logLevelFilter) qs.set('level', logLevelFilter);
+        if (logSourceFilter) qs.set('source', logSourceFilter);
+        if (q) qs.set('q', filterQuery.trim());
+        const data = await api.fetchJson(`/api/kernel/logs?${qs.toString()}`);
         const logs: any[] = (data.logs || []).slice().reverse();
-        body.innerHTML = `<div class="lc-panel"><pre class="lc-pre">${logs
-          .map((l) => `[${l.ts}] [${l.level.toUpperCase()}] [${l.pluginId}] ${l.message}`)
+        body.innerHTML = `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;align-items:center">
+          <select id="mp-log-level" class="lc-input" style="width:auto">
+            <option value="" ${!logLevelFilter ? 'selected' : ''}>All levels</option>
+            <option value="error" ${logLevelFilter === 'error' ? 'selected' : ''}>Errors</option>
+            <option value="warn" ${logLevelFilter === 'warn' ? 'selected' : ''}>Warnings</option>
+            <option value="info" ${logLevelFilter === 'info' ? 'selected' : ''}>Info</option>
+          </select>
+          <select id="mp-log-source" class="lc-input" style="width:auto">
+            <option value="" ${!logSourceFilter ? 'selected' : ''}>All sources</option>
+            <option value="server" ${logSourceFilter === 'server' ? 'selected' : ''}>Server</option>
+            <option value="http" ${logSourceFilter === 'http' ? 'selected' : ''}>HTTP</option>
+            <option value="client" ${logSourceFilter === 'client' ? 'selected' : ''}>Browser client</option>
+          </select>
+          <button type="button" class="lc-btn lc-btn-sm" id="mp-log-refresh">Refresh</button>
+          <span class="lc-muted" style="font-size:12px">${logs.length} entries</span>
+        </div>
+        <div class="lc-panel"><pre class="lc-pre">${logs.length === 0 ? 'No matching log entries.' : logs
+          .map((l) => {
+            const req = l.requestId ? ` [req:${l.requestId}]` : '';
+            const src = l.source ? ` [${l.source}]` : '';
+            const head = `[${l.ts}] [${l.level.toUpperCase()}]${src}${req} [${l.pluginId}] ${l.message}`;
+            return l.stack ? `${head}\n${l.stack}` : head;
+          })
           .join('\n')
           .replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' })[c]!)}</pre></div>`;
+        body.querySelector('#mp-log-level')?.addEventListener('change', (ev) => {
+          logLevelFilter = (ev.target as HTMLSelectElement).value;
+          void loadTab();
+        });
+        body.querySelector('#mp-log-source')?.addEventListener('change', (ev) => {
+          logSourceFilter = (ev.target as HTMLSelectElement).value;
+          void loadTab();
+        });
+        body.querySelector('#mp-log-refresh')?.addEventListener('click', () => void loadTab());
       }
     };
 
@@ -335,20 +479,73 @@ export function mount(api: any) {
       });
     });
 
+    filterInput.addEventListener('input', () => {
+      filterQuery = filterInput.value;
+      void loadTab();
+    });
+    container.querySelector('#mp-setup-btn')?.addEventListener('click', () => void api.openSetupWizard?.());
     container.querySelector('#mp-create-btn')?.addEventListener('click', () => void openEditor(null));
     container.querySelector('#mp-url-btn')?.addEventListener('click', async () => {
-      const url = prompt('Enter plugin bundle JSON URL (http/https):');
-      if (!url) return;
-      try {
-        await api.fetchJson('/api/kernel/marketplace/install', {
-          method: 'POST',
-          body: JSON.stringify({ url }),
-        });
-        api.toast('Installed plugin from URL');
-        await api.reloadShellPlugins();
-        await loadTab();
-      } catch (err: any) {
-        api.toast(err.message, true);
+      const dlg = document.createElement('dialog');
+      dlg.className = 'lc-dialog';
+      dlg.innerHTML = `
+        <form class="lc-form" id="mp-gh-form">
+          <div class="lc-dialog-header">
+            <h2>Install from GitHub or URL</h2>
+            <button type="button" class="lc-btn lc-btn-sm" id="mp-gh-close">Close</button>
+          </div>
+          <p class="lc-muted" style="font-size:12px;margin:0">Public GitHub repositories require a pinned <strong>commit SHA</strong> or <strong>semver tag</strong> by default to prevent silent supply-chain changes.</p>
+          <label class="lc-field"><span>GitHub repo or bundle URL</span><input name="url" class="lc-input" required placeholder="github:owner/repo or https://github.com/owner/repo" /></label>
+          <label class="lc-field"><span>Pinned commit SHA or tag</span><input name="ref" class="lc-input lc-mono" placeholder="v1.0.0 or 40-char commit SHA" /></label>
+          <label class="lc-field"><span>Bundle path in repo (optional)</span><input name="path" class="lc-input lc-mono" placeholder="plugin.bundle.json" /></label>
+          <label class="lc-field"><span>Expected SHA-256 digest (optional)</span><input name="expectedSha256" class="lc-input lc-mono" placeholder="64-char hex checksum" /></label>
+          <label style="display:flex;align-items:center;gap:8px;font-size:12px">
+            <input name="allowUnpinned" type="checkbox" />
+            <span>Allow unpinned branch (not recommended)</span>
+          </label>
+          <div id="mp-gh-err" class="lc-error" hidden></div>
+          <div class="lc-dialog-actions">
+            <button type="button" class="lc-btn" id="mp-gh-cancel">Cancel</button>
+            <button type="submit" class="lc-btn lc-btn-primary">Install plugin</button>
+          </div>
+        </form>
+      `;
+      document.body.appendChild(dlg);
+      api.setupDialogLightDismiss(dlg);
+      dlg.querySelector('#mp-gh-close')?.addEventListener('click', () => { dlg.close(); dlg.remove(); });
+      dlg.querySelector('#mp-gh-cancel')?.addEventListener('click', () => { dlg.close(); dlg.remove(); });
+      dlg.querySelector('#mp-gh-form')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const errEl = dlg.querySelector('#mp-gh-err') as HTMLElement;
+        errEl.hidden = true;
+        const fd = new FormData(ev.target as HTMLFormElement);
+        try {
+          await api.fetchJson('/api/kernel/marketplace/install', {
+            method: 'POST',
+            body: JSON.stringify({
+              url: String(fd.get('url') || '').trim(),
+              ref: String(fd.get('ref') || '').trim() || undefined,
+              path: String(fd.get('path') || '').trim() || undefined,
+              expectedSha256: String(fd.get('expectedSha256') || '').trim() || undefined,
+              allowUnpinned: Boolean(fd.get('allowUnpinned')),
+            }),
+          });
+          api.toast('Installed plugin from pinned source', { type: 'success' });
+          dlg.close();
+          dlg.remove();
+          await api.reloadShellPlugins();
+          await loadTab();
+        } catch (err: any) {
+          errEl.textContent = err.message;
+          errEl.hidden = false;
+        }
+      });
+      dlg.showModal();
+    });
+    form.addEventListener('keydown', (ev) => {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') {
+        ev.preventDefault();
+        form.requestSubmit();
       }
     });
     container.querySelector('#mp-ed-close')?.addEventListener('click', () => dialog.close());

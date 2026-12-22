@@ -22,5 +22,12 @@
   ],
   "client": "client.ts",
   "clientStyles": "styles.css",
-  "tags": ["ui", "shell", "classic", "default"]
+  "tags": [
+    "ui",
+    "shell",
+    "classic",
+    "default"
+  ],
+  "core": true,
+  "defaultEnabled": true
 }

@@ -22,5 +22,12 @@
   "optionalRequires": [],
   "server": "server.ts",
   "system": true,
-  "tags": ["auth", "users", "tokens", "identity"]
+  "tags": [
+    "auth",
+    "users",
+    "tokens",
+    "identity"
+  ],
+  "core": true,
+  "defaultEnabled": true
 }

@@ -145,4 +145,30 @@ export function mount(api: any) {
   });
   api.registerBlockRenderer('media', (src: string, el: HTMLElement) => renderMediaJson(api, src, el));
   api.registerBlockRenderer('video', (src: string, el: HTMLElement) => renderMediaJson(api, src, el));
+  api.registerTemplate?.({
+    id: 'media-gallery',
+    label: 'Media gallery',
+    description: 'Responsive gallery of videos, images, audio, and safe embeds.',
+    icon: '🎬',
+    category: 'Widgets',
+    order: 85,
+    mediaType: 'text/vnd.librecollab.media+json',
+    title: 'Media Gallery',
+    bodyText: JSON.stringify(
+      {
+        title: 'Project Media',
+        caption: 'Add image, video, audio, or YouTube/Vimeo embed entries',
+        items: [
+          {
+            kind: 'image',
+            src: 'https://placehold.co/800x450/png?text=Preview+Image',
+            title: 'Sample image',
+            caption: 'Replace with your own image or video URL.',
+          },
+        ],
+      },
+      null,
+      2,
+    ),
+  });
 }
