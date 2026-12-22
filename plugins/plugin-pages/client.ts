@@ -99,9 +99,9 @@ export function mount(api: any) {
         } else {
           listEl.innerHTML = items
             .map(
-              (item) => `<button class="lc-item-row ${item.id === selectedId ? 'is-active' : ''}" data-id="${api.esc(item.id)}">
+              (item) => `<button type="button" class="lc-item-row ${item.id === selectedId ? 'is-active' : ''}" data-id="${api.esc(item.id)}">
                 <div class="lc-item-title">${api.esc(item.title)}</div>
-                <div class="lc-item-meta">${api.esc(item.space)} / ${api.esc(item.mediaType)} · v${item.version}</div>
+                <div class="lc-item-meta">${api.esc(item.space)} · ${api.esc(item.mediaType)} · v${item.version}</div>
               </button>`,
             )
             .join('');
@@ -133,15 +133,15 @@ export function mount(api: any) {
 
         mainEl.innerHTML = `
           <div class="lc-doc-bar">
-            <div>
+            <div style="min-width:0">
               <h1>${api.esc(item.title)}</h1>
-              <div class="lc-muted">${api.esc(item.space)}/${api.esc(item.slug)} · <span class="lc-tag">${api.esc(item.mediaType)}</span> · v${item.version}</div>
+              <div class="lc-muted lc-doc-meta"><span>${api.esc(item.space)}/${api.esc(item.slug)}</span> · <span class="lc-tag">${api.esc(item.mediaType)}</span> · <span>v${item.version}</span></div>
             </div>
             <div class="lc-btn-group">
-              <button class="lc-btn ${mode === 'view' ? 'lc-btn-active' : ''}" data-mode="view">View</button>
-              <button class="lc-btn ${mode === 'edit' ? 'lc-btn-active' : ''}" data-mode="edit">Edit</button>
-              <button class="lc-btn ${mode === 'revisions' ? 'lc-btn-active' : ''}" data-mode="revisions">History</button>
-              <button class="lc-btn lc-btn-danger" id="pg-del">Delete</button>
+              <button type="button" class="lc-btn ${mode === 'view' ? 'lc-btn-active' : ''}" data-mode="view">View</button>
+              <button type="button" class="lc-btn ${mode === 'edit' ? 'lc-btn-active' : ''}" data-mode="edit">Edit</button>
+              <button type="button" class="lc-btn ${mode === 'revisions' ? 'lc-btn-active' : ''}" data-mode="revisions">History</button>
+              <button type="button" class="lc-btn lc-btn-danger" id="pg-del">Delete</button>
             </div>
           </div>
           <div id="pg-content-area" class="lc-doc-body"></div>

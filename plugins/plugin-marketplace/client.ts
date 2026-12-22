@@ -60,21 +60,21 @@ export function mount(api: any) {
           <button id="mp-url-btn" class="lc-btn">Install from URL</button>
         </div>
       </div>
-      <div class="lc-tabs" role="tablist">
-        <button class="lc-tab is-active" data-tab="installed">Installed</button>
-        <button class="lc-tab" data-tab="marketplace">Marketplace</button>
-        <button class="lc-tab" data-tab="capabilities">Capabilities</button>
-        <button class="lc-tab" data-tab="graph">Dependency graph</button>
-        <button class="lc-tab" data-tab="logs">Logs</button>
+      <div class="lc-tabs" role="tablist" aria-label="Plugin management sections">
+        <button type="button" role="tab" aria-selected="true" class="lc-tab is-active" data-tab="installed">Installed</button>
+        <button type="button" role="tab" aria-selected="false" class="lc-tab" data-tab="marketplace">Marketplace</button>
+        <button type="button" role="tab" aria-selected="false" class="lc-tab" data-tab="capabilities">Capabilities</button>
+        <button type="button" role="tab" aria-selected="false" class="lc-tab" data-tab="graph">Dependency graph</button>
+        <button type="button" role="tab" aria-selected="false" class="lc-tab" data-tab="logs">Logs</button>
       </div>
       <div id="mp-body" class="lc-loading">Loading...</div>
 
       <dialog id="mp-editor-dialog" class="lc-dialog lc-dialog-wide" closedby="any" aria-labelledby="mp-ed-title">
         <form id="mp-ed-form" method="dialog" class="lc-form">
-          <div class="lc-kv-row"><h2 id="mp-ed-title">Plugin editor</h2><button type="button" class="lc-btn" id="mp-ed-close">Close</button></div>
-          <label class="lc-field"><span>Manifest (JSON)</span><textarea name="manifest" class="lc-textarea lc-mono" rows="10" required></textarea></label>
-          <label class="lc-field"><span>Server entry (server.ts)</span><textarea name="server" class="lc-textarea lc-mono" rows="10"></textarea></label>
-          <label class="lc-field"><span>Client entry (client.ts)</span><textarea name="client" class="lc-textarea lc-mono" rows="8"></textarea></label>
+          <div class="lc-dialog-header"><h2 id="mp-ed-title">Plugin editor</h2><button type="button" class="lc-btn lc-btn-sm" id="mp-ed-close">Close</button></div>
+          <label class="lc-field"><span>Manifest (JSON)</span><textarea name="manifest" class="lc-textarea lc-mono" rows="8" required></textarea></label>
+          <label class="lc-field"><span>Server entry (server.ts)</span><textarea name="server" class="lc-textarea lc-mono" rows="8"></textarea></label>
+          <label class="lc-field"><span>Client entry (client.ts)</span><textarea name="client" class="lc-textarea lc-mono" rows="7"></textarea></label>
           <div id="mp-ed-err" class="lc-error" hidden></div>
           <div class="lc-dialog-actions">
             <button type="button" class="lc-btn" id="mp-ed-cancel">Cancel</button>
@@ -121,40 +121,42 @@ export function mount(api: any) {
 
     const loadTab = async () => {
       container.querySelectorAll('.lc-tab').forEach((t) => {
-        t.classList.toggle('is-active', t.getAttribute('data-tab') === tab);
+        const active = t.getAttribute('data-tab') === tab;
+        t.classList.toggle('is-active', active);
+        t.setAttribute('aria-selected', active ? 'true' : 'false');
       });
 
       if (tab === 'installed') {
         const data = await api.fetchJson('/api/kernel/plugins');
         const plugins: any[] = data.plugins || [];
-        body.innerHTML = `<div class="lc-table-wrap"><table class="lc-table">
+        body.innerHTML = `<div class="lc-table-panel"><div class="lc-table-wrap" tabindex="0" role="region" aria-label="Installed plugins"><table class="lc-table lc-table-responsive">
           <thead><tr><th>Plugin</th><th>Category</th><th>Status</th><th>Provides</th><th>Requires</th><th>Actions</th></tr></thead>
           <tbody>
             ${plugins
               .map(
                 (p) => `<tr>
-                  <td>
+                  <td data-label="Plugin">
                     <div class="lc-strong">${api.esc(p.manifest.name)} <span class="lc-muted">v${api.esc(p.manifest.version)}</span></div>
                     <div class="lc-muted">${api.esc(p.id)} · rev ${p.revision}</div>
                     ${p.error ? `<div class="lc-error-inline">${api.esc(p.error)}</div>` : ''}
                   </td>
-                  <td><span class="lc-tag">${api.esc(p.manifest.category)}</span></td>
-                  <td><span class="lc-status lc-status-${api.esc(p.status)}">${api.esc(p.status)}</span></td>
-                  <td>${p.manifest.provides.map((c: any) => `<code class="lc-code-inline">${api.esc(c.capability)}</code>`).join(' ') || '<span class="lc-muted">none</span>'}</td>
-                  <td>${[...p.manifest.requires, ...p.manifest.optionalRequires].map((r: any) => `<code class="lc-code-inline">${api.esc(r.capability)}</code>`).join(' ') || '<span class="lc-muted">none</span>'}</td>
-                  <td>
-                    <div class="lc-btn-group">
-                      <button class="lc-btn lc-btn-sm" data-act="edit" data-id="${api.esc(p.id)}">Edit</button>
-                      <button class="lc-btn lc-btn-sm" data-act="reload" data-id="${api.esc(p.id)}">Reload</button>
-                      <button class="lc-btn lc-btn-sm" data-act="${p.enabled ? 'disable' : 'enable'}" data-id="${api.esc(p.id)}">${p.enabled ? 'Disable' : 'Enable'}</button>
-                      ${!p.manifest.system ? `<button class="lc-btn lc-btn-sm lc-btn-danger" data-act="delete" data-id="${api.esc(p.id)}">Delete</button>` : ''}
+                  <td data-label="Category"><span class="lc-tag">${api.esc(p.manifest.category)}</span></td>
+                  <td data-label="Status"><span class="lc-status lc-status-${api.esc(p.status)}">${api.esc(p.status)}</span></td>
+                  <td data-label="Provides"><div class="lc-chips">${p.manifest.provides.map((c: any) => `<code class="lc-code-inline">${api.esc(c.capability)}</code>`).join('') || '<span class="lc-muted">none</span>'}</div></td>
+                  <td data-label="Requires"><div class="lc-chips">${[...p.manifest.requires, ...p.manifest.optionalRequires].map((r: any) => `<code class="lc-code-inline">${api.esc(r.capability)}</code>`).join('') || '<span class="lc-muted">none</span>'}</div></td>
+                  <td data-label="Actions" class="lc-cell-actions">
+                    <div class="lc-actions-group">
+                      <button type="button" class="lc-btn lc-btn-sm" data-act="edit" data-id="${api.esc(p.id)}">Edit</button>
+                      <button type="button" class="lc-btn lc-btn-sm" data-act="reload" data-id="${api.esc(p.id)}">Reload</button>
+                      <button type="button" class="lc-btn lc-btn-sm" data-act="${p.enabled ? 'disable' : 'enable'}" data-id="${api.esc(p.id)}">${p.enabled ? 'Disable' : 'Enable'}</button>
+                      ${!p.manifest.system ? `<button type="button" class="lc-btn lc-btn-sm lc-btn-danger" data-act="delete" data-id="${api.esc(p.id)}">Delete</button>` : ''}
                     </div>
                   </td>
                 </tr>`,
               )
               .join('')}
           </tbody>
-        </table></div>`;
+        </table></div></div>`;
 
         body.querySelectorAll('[data-act]').forEach((btn) => {
           btn.addEventListener('click', async () => {
@@ -183,17 +185,17 @@ export function mount(api: any) {
         body.innerHTML = `<div class="lc-grid">${items
           .map(
             (item) => `<div class="lc-panel">
-              <div class="lc-kv-row">
+              <div class="lc-card-head">
                 <h3>${api.esc(item.name)} <span class="lc-muted">v${api.esc(item.version)}</span></h3>
                 <span class="lc-tag">${api.esc(item.category)}</span>
               </div>
               <p class="lc-muted">${api.esc(item.description)}</p>
               <div class="lc-chip-row">
-                ${(item.provides || []).map((c: any) => `<code class="lc-code-inline">provides ${api.esc(c.capability)}</code>`).join(' ')}
-                ${(item.requires || []).map((r: any) => `<code class="lc-code-inline">requires ${api.esc(r.capability)}</code>`).join(' ')}
+                ${(item.provides || []).map((c: any) => `<code class="lc-code-inline">provides ${api.esc(c.capability)}</code>`).join('')}
+                ${(item.requires || []).map((r: any) => `<code class="lc-code-inline">requires ${api.esc(r.capability)}</code>`).join('')}
               </div>
-              <div style="margin-top:12px">
-                <button class="lc-btn ${item.installed ? '' : 'lc-btn-primary'}" data-install="${api.esc(item.id)}">${item.installed ? (item.enabled ? 'Installed & active' : 'Enable plugin') : 'Install plugin'}</button>
+              <div class="lc-card-foot">
+                <button type="button" class="lc-btn ${item.installed ? '' : 'lc-btn-primary'}" data-install="${api.esc(item.id)}">${item.installed ? (item.enabled ? 'Installed & active' : 'Enable plugin') : 'Install plugin'}</button>
               </div>
             </div>`,
           )
@@ -217,15 +219,15 @@ export function mount(api: any) {
       } else if (tab === 'capabilities') {
         const data = await api.fetchJson('/api/kernel/capabilities');
         const caps: any[] = data.capabilities || [];
-        body.innerHTML = `<div class="lc-table-wrap"><table class="lc-table">
+        body.innerHTML = `<div class="lc-table-panel"><div class="lc-table-wrap" tabindex="0" role="region" aria-label="Capabilities"><table class="lc-table lc-table-responsive">
           <thead><tr><th>Capability</th><th>Active provider</th><th>Switch provider</th><th>Consumers</th></tr></thead>
           <tbody>
             ${caps
               .map(
                 (cap) => `<tr>
-                  <td><code class="lc-code-inline">${api.esc(cap.capability)}</code></td>
-                  <td>${cap.activeProvider ? `${api.esc(cap.activeProvider)} <span class="lc-muted">v${api.esc(cap.activeVersion)}</span>` : '<span class="lc-error-inline">unmet</span>'}</td>
-                  <td>
+                  <td data-label="Capability"><code class="lc-code-inline">${api.esc(cap.capability)}</code></td>
+                  <td data-label="Active provider" class="lc-nowrap">${cap.activeProvider ? `${api.esc(cap.activeProvider)} <span class="lc-muted">v${api.esc(cap.activeVersion)}</span>` : '<span class="lc-error-inline">unmet</span>'}</td>
+                  <td data-label="Switch provider">
                     <select class="lc-input lc-select-sm" data-bind="${api.esc(cap.capability)}">
                       <option value="">Auto (highest semver)</option>
                       ${cap.providers
@@ -236,12 +238,12 @@ export function mount(api: any) {
                         .join('')}
                     </select>
                   </td>
-                  <td>${cap.consumers.map((c: string) => `<code class="lc-code-inline">${api.esc(c)}</code>`).join(' ') || '<span class="lc-muted">none</span>'}</td>
+                  <td data-label="Consumers"><div class="lc-chips">${cap.consumers.map((c: string) => `<code class="lc-code-inline">${api.esc(c)}</code>`).join('') || '<span class="lc-muted">none</span>'}</div></td>
                 </tr>`,
               )
               .join('')}
           </tbody>
-        </table></div>`;
+        </table></div></div>`;
         body.querySelectorAll('[data-bind]').forEach((sel) => {
           sel.addEventListener('change', async () => {
             const capability = sel.getAttribute('data-bind')!;
@@ -298,17 +300,17 @@ export function mount(api: any) {
           </div>
           <div class="lc-panel">
             <h2>Resolved dependency edges (${g.edges.length})</h2>
-            <div class="lc-table-wrap"><table class="lc-table">
+            <div class="lc-table-wrap" tabindex="0" role="region" aria-label="Dependency edges"><table class="lc-table lc-table-responsive">
               <thead><tr><th>Consumer</th><th>Depends on</th><th>Capability</th><th>Range</th><th>Mode</th></tr></thead>
               <tbody>
                 ${g.edges
                   .map(
                     (e: any) => `<tr>
-                      <td>${api.esc(e.from)}</td>
-                      <td>${api.esc(e.to)}</td>
-                      <td><code class="lc-code-inline">${api.esc(e.capability)}</code></td>
-                      <td>${api.esc(e.range)}</td>
-                      <td>${e.optional ? 'optional' : 'required'}</td>
+                      <td data-label="Consumer" class="lc-nowrap">${api.esc(e.from)}</td>
+                      <td data-label="Depends on" class="lc-nowrap">${api.esc(e.to)}</td>
+                      <td data-label="Capability"><code class="lc-code-inline">${api.esc(e.capability)}</code></td>
+                      <td data-label="Range" class="lc-nowrap">${api.esc(e.range)}</td>
+                      <td data-label="Mode">${e.optional ? 'optional' : 'required'}</td>
                     </tr>`,
                   )
                   .join('')}

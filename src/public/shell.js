@@ -1,9 +1,9 @@
 const ICONS = {
-  file: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>',
-  grid: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>',
-  plug: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a6 6 0 0 1-12 0V8z"/></svg>',
-  shield: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
-  spark: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z"/></svg>',
+  file: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>',
+  grid: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>',
+  plug: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a6 6 0 0 1-12 0V8z"/></svg>',
+  shield: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
+  spark: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z"/></svg>',
 };
 
 const appEl = document.getElementById('lc-app');
@@ -14,6 +14,8 @@ const statusEl = document.getElementById('lc-status');
 const topLeftEl = document.getElementById('lc-topbar-left');
 const topRightEl = document.getElementById('lc-topbar-right');
 const toastsEl = document.getElementById('lc-toasts');
+const colorSchemeMeta = document.querySelector('meta[name="color-scheme"]');
+const darkMedia = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 
 let bootstrapData = null;
 let navItems = [];
@@ -24,6 +26,63 @@ let activeCleanup = null;
 let eventSource = null;
 const eventHandlers = new Map();
 const loadedStyles = new Map();
+
+function getSystemTheme() {
+  return darkMedia?.matches ? 'dark' : 'light';
+}
+
+function getStoredTheme() {
+  try {
+    const val = localStorage.getItem('lc_theme');
+    return val === 'light' || val === 'dark' ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+function getEffectiveTheme() {
+  return getStoredTheme() ?? getSystemTheme();
+}
+
+function applyTheme(stored) {
+  if (stored === 'light' || stored === 'dark') {
+    if (colorSchemeMeta) colorSchemeMeta.content = stored;
+    document.documentElement.setAttribute('data-theme', stored);
+  } else {
+    if (colorSchemeMeta) colorSchemeMeta.content = 'light dark';
+    document.documentElement.removeAttribute('data-theme');
+  }
+  window.dispatchEvent(new CustomEvent('lc:theme-change', { detail: { theme: getEffectiveTheme() } }));
+}
+
+function toggleTheme() {
+  const target = getEffectiveTheme() === 'dark' ? 'light' : 'dark';
+  const nextStored = target === getSystemTheme() ? null : target;
+  try {
+    if (nextStored) localStorage.setItem('lc_theme', nextStored);
+    else localStorage.removeItem('lc_theme');
+  } catch {
+    // ignore storage errors
+  }
+  applyTheme(nextStored);
+  renderTopbar();
+}
+
+if (darkMedia) {
+  darkMedia.addEventListener('change', () => {
+    if (!getStoredTheme()) {
+      window.dispatchEvent(new CustomEvent('lc:theme-change', { detail: { theme: getEffectiveTheme() } }));
+      if (!appEl.hidden) renderTopbar();
+    }
+  });
+}
+
+window.addEventListener('storage', (ev) => {
+  if (ev.key === 'lc_theme') {
+    applyTheme(getStoredTheme());
+    if (!appEl.hidden) renderTopbar();
+  }
+});
 
 function esc(str) {
   return String(str ?? '')
@@ -82,11 +141,15 @@ function onEvent(topic, fn) {
   return () => set.delete(fn);
 }
 
-function connectEvents() {
+function disconnectEvents() {
   if (eventSource) {
     eventSource.close();
     eventSource = null;
   }
+}
+
+function connectEvents() {
+  disconnectEvents();
   try {
     eventSource = new EventSource('/api/events/stream');
     eventSource.onmessage = () => {};
@@ -123,6 +186,9 @@ const api = {
   },
   get bootstrap() {
     return bootstrapData;
+  },
+  get theme() {
+    return getEffectiveTheme();
   },
   esc,
   toast,
@@ -164,12 +230,7 @@ const api = {
 
 window.LibreCollab = api;
 
-async function selectNav(id) {
-  const item = navItems.find((n) => n.id === id) || navItems[0];
-  if (!item) {
-    mainEl.innerHTML = `<div class="lc-empty"><h2>No UI plugins enabled</h2><p class="lc-muted">Enable a workspace or marketplace plugin via API or MCP.</p></div>`;
-    return;
-  }
+function runActiveCleanup() {
   if (typeof activeCleanup === 'function') {
     try {
       activeCleanup();
@@ -178,8 +239,21 @@ async function selectNav(id) {
     }
     activeCleanup = null;
   }
+}
+
+async function selectNav(id) {
+  const item = navItems.find((n) => n.id === id) || navItems[0];
+  if (!item) {
+    mainEl.innerHTML = `<div class="lc-empty"><h2>No UI plugins enabled</h2><p class="lc-muted">Enable a workspace or marketplace plugin via API or MCP.</p></div>`;
+    return;
+  }
+  runActiveCleanup();
   activeNavId = item.id;
-  localStorage.setItem('lc_last_nav', item.id);
+  try {
+    localStorage.setItem('lc_last_nav', item.id);
+  } catch {
+    // ignore
+  }
   renderNav();
   topLeftEl.textContent = item.label;
   mainEl.innerHTML = '';
@@ -194,7 +268,7 @@ async function selectNav(id) {
 function renderNav() {
   navEl.innerHTML = navItems
     .map(
-      (n) => `<button class="lc-nav-item ${n.id === activeNavId ? 'is-active' : ''}" data-nav="${esc(n.id)}">
+      (n) => `<button type="button" class="lc-nav-item ${n.id === activeNavId ? 'is-active' : ''}" data-nav="${esc(n.id)}" ${n.id === activeNavId ? 'aria-current="page"' : ''}>
         <span>${ICONS[n.icon] || ICONS.spark}</span>
         <span>${esc(n.label)}</span>
       </button>`,
@@ -207,22 +281,20 @@ function renderNav() {
 
 function renderTopbar() {
   const p = bootstrapData?.principal;
-  const theme = localStorage.getItem('lc_theme') || '';
-  if (theme) document.documentElement.setAttribute('data-theme', theme);
+  const effective = getEffectiveTheme();
+  const nextLabel = effective === 'dark' ? 'Light' : 'Dark';
   topRightEl.innerHTML = `
-    <button class="lc-btn lc-btn-sm" id="lc-theme-btn" title="Toggle light/dark theme">${theme === 'dark' ? 'Light' : 'Dark'}</button>
-    ${p ? `<span class="lc-muted">${esc(p.name || p.email)}</span><button class="lc-btn lc-btn-sm" id="lc-logout-btn">Sign out</button>` : ''}
+    <button type="button" class="lc-btn lc-btn-sm" id="lc-theme-btn" title="Switch to ${nextLabel.toLowerCase()} theme" aria-label="Switch to ${nextLabel.toLowerCase()} theme">${nextLabel}</button>
+    ${p ? `<span class="lc-muted">${esc(p.name || p.email)}</span><button type="button" class="lc-btn lc-btn-sm" id="lc-logout-btn">Sign out</button>` : ''}
   `;
-  topRightEl.querySelector('#lc-theme-btn')?.addEventListener('click', () => {
-    const cur = document.documentElement.getAttribute('data-theme');
-    const next = cur === 'dark' ? 'light' : 'dark';
-    document.documentElement.setAttribute('data-theme', next);
-    localStorage.setItem('lc_theme', next);
-    renderTopbar();
-  });
+  topRightEl.querySelector('#lc-theme-btn')?.addEventListener('click', toggleTheme);
   topRightEl.querySelector('#lc-logout-btn')?.addEventListener('click', async () => {
-    await fetchJson('/api/auth/logout', { method: 'POST' });
-    await boot();
+    try {
+      await fetchJson('/api/auth/logout', { method: 'POST' });
+    } finally {
+      disconnectEvents();
+      await boot();
+    }
   });
 }
 
@@ -232,7 +304,6 @@ async function loadShellPlugins() {
   renderers = new Map();
   blockRenderers = new Map();
 
-  // Remove stale plugin stylesheets
   for (const [id, link] of loadedStyles.entries()) {
     if (!bootstrapData.clientPlugins.some((p) => p.id === id && p.stylesUrl)) {
       link.remove();
@@ -240,7 +311,6 @@ async function loadShellPlugins() {
     }
   }
 
-  // Load client styles first
   for (const p of bootstrapData.clientPlugins) {
     if (!p.stylesUrl) continue;
     let link = loadedStyles.get(p.id);
@@ -253,7 +323,6 @@ async function loadShellPlugins() {
     if (link.getAttribute('href') !== p.stylesUrl) link.href = p.stylesUrl;
   }
 
-  // Dynamically import compiled browser ES modules for active plugins
   for (const p of bootstrapData.clientPlugins) {
     if (!p.clientUrl) continue;
     try {
@@ -273,6 +342,15 @@ async function loadShellPlugins() {
 }
 
 function showAuth(setupNeeded) {
+  disconnectEvents();
+  runActiveCleanup();
+  navItems = [];
+  activeNavId = null;
+  navEl.innerHTML = '';
+  mainEl.innerHTML = '';
+  topLeftEl.textContent = '';
+  topRightEl.innerHTML = '';
+  statusEl.textContent = '';
   appEl.hidden = true;
   authEl.hidden = false;
   authEl.innerHTML = `
@@ -284,9 +362,9 @@ function showAuth(setupNeeded) {
       <h1>${setupNeeded ? 'Initialize instance' : 'Sign in'}</h1>
       <p class="lc-muted">${setupNeeded ? 'Create the owner account to unlock plugins, roles, and MCP.' : 'Sign in to access your modular workspace.'}</p>
       <form id="lc-auth-form" class="lc-form" style="margin-top:16px">
-        ${setupNeeded ? `<label class="lc-field"><span>Name</span><input name="name" class="lc-input" required placeholder="Eduard" /></label>` : ''}
-        <label class="lc-field"><span>Email</span><input name="email" type="email" class="lc-input" required placeholder="you@example.com" /></label>
-        <label class="lc-field"><span>Password</span><input name="password" type="password" class="lc-input" required minlength="8" /></label>
+        ${setupNeeded ? `<label class="lc-field"><span>Name</span><input name="name" class="lc-input" required placeholder="Eduard" autocomplete="name" /></label>` : ''}
+        <label class="lc-field"><span>Email</span><input name="email" type="email" class="lc-input" required placeholder="you@example.com" autocomplete="email" /></label>
+        <label class="lc-field"><span>Password</span><input name="password" type="password" class="lc-input" required minlength="8" autocomplete="${setupNeeded ? 'new-password' : 'current-password'}" /></label>
         <div id="lc-auth-err" class="lc-error" hidden></div>
         <button type="submit" class="lc-btn lc-btn-primary">${setupNeeded ? 'Create owner account' : 'Sign in'}</button>
       </form>
@@ -312,16 +390,23 @@ function showAuth(setupNeeded) {
 }
 
 async function boot() {
+  applyTheme(getStoredTheme());
   bootstrapData = await fetchJson('/api/kernel/bootstrap');
   if (bootstrapData.authRequired && !bootstrapData.principal) {
     showAuth(Boolean(bootstrapData.setupNeeded));
     return;
   }
   authEl.hidden = true;
+  authEl.innerHTML = '';
   appEl.hidden = false;
   await loadShellPlugins();
   connectEvents();
-  const preferred = localStorage.getItem('lc_last_nav');
+  let preferred = null;
+  try {
+    preferred = localStorage.getItem('lc_last_nav');
+  } catch {
+    // ignore
+  }
   await selectNav(preferred || navItems[0]?.id);
 }
 

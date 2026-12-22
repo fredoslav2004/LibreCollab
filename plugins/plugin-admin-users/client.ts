@@ -27,18 +27,18 @@ export function mount(api: any) {
               <button type="submit" class="lc-btn lc-btn-primary">Create token</button>
             </form>
             <div id="ac-tok-reveal" class="lc-callout" hidden></div>
-            <div class="lc-table-wrap"><table class="lc-table">
+            <div class="lc-table-wrap" tabindex="0" role="region" aria-label="API and MCP tokens"><table class="lc-table lc-table-responsive">
               <thead><tr><th>Label</th><th>Prefix</th><th>User</th><th>Scopes</th><th>Last used</th><th></th></tr></thead>
               <tbody>
                 ${(tokData.tokens || [])
                   .map(
                     (t: any) => `<tr>
-                      <td>${api.esc(t.name)}</td>
-                      <td><code class="lc-code-inline">${api.esc(t.prefix)}...</code></td>
-                      <td>${api.esc(t.email)}</td>
-                      <td>${(t.scopes || []).map((s: string) => `<span class="lc-tag">${api.esc(s)}</span>`).join(' ')}</td>
-                      <td>${t.lastUsedAt ? api.esc(new Date(t.lastUsedAt).toLocaleString()) : '<span class="lc-muted">never</span>'}</td>
-                      <td><button class="lc-btn lc-btn-sm lc-btn-danger" data-del-tok="${api.esc(t.id)}">Revoke</button></td>
+                      <td data-label="Label">${api.esc(t.name)}</td>
+                      <td data-label="Prefix"><code class="lc-code-inline">${api.esc(t.prefix)}...</code></td>
+                      <td data-label="User">${api.esc(t.email)}</td>
+                      <td data-label="Scopes"><div class="lc-chips">${(t.scopes || []).map((s: string) => `<span class="lc-tag">${api.esc(s)}</span>`).join('')}</div></td>
+                      <td data-label="Last used">${t.lastUsedAt ? api.esc(new Date(t.lastUsedAt).toLocaleString()) : '<span class="lc-muted">never</span>'}</td>
+                      <td data-label="Action" class="lc-cell-actions"><button type="button" class="lc-btn lc-btn-sm lc-btn-danger" data-del-tok="${api.esc(t.id)}">Revoke</button></td>
                     </tr>`,
                   )
                   .join('')}
@@ -56,23 +56,23 @@ export function mount(api: any) {
                     <input name="password" class="lc-input" type="password" minlength="8" placeholder="Password (8+ chars)" required />
                     <button type="submit" class="lc-btn lc-btn-primary">Add user</button>
                   </form>
-                  <div class="lc-table-wrap"><table class="lc-table">
+                  <div class="lc-table-wrap" tabindex="0" role="region" aria-label="Users"><table class="lc-table lc-table-responsive">
                     <thead><tr><th>Name</th><th>Email</th><th>Roles</th><th></th></tr></thead>
                     <tbody>
                       ${(userData.users || [])
                         .map((u: any) => {
                           const assigned: string[] = roleData.assignments?.[u.id] || (u.isOwner ? ['owner'] : ['editor']);
                           return `<tr>
-                            <td>${api.esc(u.name)}</td>
-                            <td>${api.esc(u.email)}</td>
-                            <td>
+                            <td data-label="Name">${api.esc(u.name)}</td>
+                            <td data-label="Email">${api.esc(u.email)}</td>
+                            <td data-label="Roles">
                               ${
                                 canRoles && !u.isOwner
-                                  ? `<input class="lc-input lc-input-sm" data-role-user="${api.esc(u.id)}" value="${api.esc(assigned.join(', '))}" />`
-                                  : assigned.map((r) => `<span class="lc-tag">${api.esc(r)}</span>`).join(' ')
+                                  ? `<input class="lc-input lc-input-sm" data-role-user="${api.esc(u.id)}" value="${api.esc(assigned.join(', '))}" aria-label="Roles for ${api.esc(u.email)}" />`
+                                  : `<div class="lc-chips">${assigned.map((r) => `<span class="lc-tag">${api.esc(r)}</span>`).join('')}</div>`
                               }
                             </td>
-                            <td>${!u.isOwner ? `<button class="lc-btn lc-btn-sm lc-btn-danger" data-del-user="${api.esc(u.id)}">Delete</button>` : '<span class="lc-muted">owner</span>'}</td>
+                            <td data-label="Action" class="lc-cell-actions">${!u.isOwner ? `<button type="button" class="lc-btn lc-btn-sm lc-btn-danger" data-del-user="${api.esc(u.id)}">Delete</button>` : '<span class="lc-muted">owner</span>'}</td>
                           </tr>`;
                         })
                         .join('')}
@@ -92,16 +92,16 @@ export function mount(api: any) {
                     <input name="permissions" class="lc-input" placeholder="content.read, content.write, mcp.access" required />
                     <button type="submit" class="lc-btn lc-btn-primary">Save role</button>
                   </form>
-                  <div class="lc-table-wrap"><table class="lc-table">
+                  <div class="lc-table-wrap" tabindex="0" role="region" aria-label="RBAC Roles"><table class="lc-table lc-table-responsive">
                     <thead><tr><th>Role</th><th>Permissions</th><th>Description</th><th></th></tr></thead>
                     <tbody>
                       ${(roleData.roles || [])
                         .map(
                           (r: any) => `<tr>
-                            <td><strong>${api.esc(r.name)}</strong> <span class="lc-muted">${api.esc(r.id)}</span></td>
-                            <td>${(r.permissions || []).map((p: string) => `<code class="lc-code-inline">${api.esc(p)}</code>`).join(' ')}</td>
-                            <td>${api.esc(r.description || '')}</td>
-                            <td>${!r.system ? `<button class="lc-btn lc-btn-sm lc-btn-danger" data-del-role="${api.esc(r.id)}">Delete</button>` : '<span class="lc-muted">system</span>'}</td>
+                            <td data-label="Role"><strong>${api.esc(r.name)}</strong> <div class="lc-muted lc-mono">${api.esc(r.id)}</div></td>
+                            <td data-label="Permissions"><div class="lc-chips">${(r.permissions || []).map((p: string) => `<code class="lc-code-inline">${api.esc(p)}</code>`).join('')}</div></td>
+                            <td data-label="Description">${api.esc(r.description || '')}</td>
+                            <td data-label="Type" class="lc-cell-actions">${!r.system ? `<button type="button" class="lc-btn lc-btn-sm lc-btn-danger" data-del-role="${api.esc(r.id)}">Delete</button>` : '<span class="lc-muted">system</span>'}</td>
                           </tr>`,
                         )
                         .join('')}

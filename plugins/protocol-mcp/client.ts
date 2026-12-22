@@ -30,23 +30,23 @@ export function mount(api: any) {
           </div>
           <div class="lc-panel">
             <h2>Client configuration</h2>
-            <p class="lc-muted">Create a bearer token under Users & Tokens, then paste it into your MCP client config.</p>
+            <p class="lc-muted">Create a bearer token under Access &amp; Tokens, then paste it into your MCP client config.</p>
             <pre class="lc-pre"><code id="mcp-cfg"></code></pre>
-            <button class="lc-btn" id="mcp-copy">Copy config</button>
+            <button type="button" class="lc-btn" id="mcp-copy">Copy config</button>
           </div>
           <div class="lc-panel">
             <h2>Live registered tools (${info.tools.length})</h2>
-            <div class="lc-table-wrap">
-              <table class="lc-table">
+            <div class="lc-table-wrap" tabindex="0" role="region" aria-label="Live registered MCP tools">
+              <table class="lc-table lc-table-responsive">
                 <thead><tr><th>Tool</th><th>Provider plugin</th><th>Permission</th><th>Description</th></tr></thead>
                 <tbody>
                   ${info.tools
                     .map(
                       (t: any) => `<tr>
-                        <td><code class="lc-code-inline">${api.esc(t.name)}</code></td>
-                        <td>${api.esc(t.pluginId)}</td>
-                        <td><span class="lc-tag">${api.esc(t.permission)}</span></td>
-                        <td>${api.esc(t.description)}</td>
+                        <td data-label="Tool" class="lc-nowrap"><code class="lc-code-inline">${api.esc(t.name)}</code></td>
+                        <td data-label="Provider plugin" class="lc-nowrap">${api.esc(t.pluginId)}</td>
+                        <td data-label="Permission" class="lc-nowrap"><span class="lc-tag">${api.esc(t.permission)}</span></td>
+                        <td data-label="Description">${api.esc(t.description)}</td>
                       </tr>`,
                     )
                     .join('')}
@@ -56,16 +56,16 @@ export function mount(api: any) {
           </div>
           <div class="lc-panel">
             <h2>Resources (${info.resources.length})</h2>
-            <div class="lc-table-wrap">
-              <table class="lc-table">
+            <div class="lc-table-wrap" tabindex="0" role="region" aria-label="MCP resources">
+              <table class="lc-table lc-table-responsive">
                 <thead><tr><th>URI</th><th>Name</th><th>Description</th></tr></thead>
                 <tbody>
                   ${info.resources
                     .map(
                       (r: any) => `<tr>
-                        <td><code class="lc-code-inline">${api.esc(r.uri)}</code></td>
-                        <td>${api.esc(r.name)}</td>
-                        <td>${api.esc(r.description || '')}</td>
+                        <td data-label="URI" class="lc-nowrap"><code class="lc-code-inline">${api.esc(r.uri)}</code></td>
+                        <td data-label="Name" class="lc-nowrap">${api.esc(r.name)}</td>
+                        <td data-label="Description">${api.esc(r.description || '')}</td>
                       </tr>`,
                     )
                     .join('')}

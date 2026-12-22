@@ -12,7 +12,10 @@
     "start": "node dist/kernel/main.js",
     "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test test/*.test.ts"
+    "test": "tsx --test test/*.test.ts",
+    "test:visual": "playwright test",
+    "test:visual:update": "playwright test --update-snapshots",
+    "test:visual:live": "LIVE_URL=https://collab.eduardfekete.com playwright test test/visual/live-smoke.spec.ts"
   },
   "dependencies": {
     "@hono/node-server": "^1.19.9",
@@ -30,6 +33,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/node": "^22.15.0",
     "@types/pg": "^8.15.0",
     "@types/semver": "^7.7.0",

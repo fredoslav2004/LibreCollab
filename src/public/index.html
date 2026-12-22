@@ -4,6 +4,15 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        const t = localStorage.getItem('lc_theme');
+        if (t === 'light' || t === 'dark') {
+          document.querySelector('meta[name="color-scheme"]').content = t;
+          document.documentElement.setAttribute('data-theme', t);
+        }
+      } catch {}
+    </script>
     <title>LibreCollab</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="stylesheet" href="/shell.css" />
@@ -24,7 +33,7 @@
           <img src="/favicon.svg" alt="" width="22" height="22" />
           <span>LibreCollab</span>
         </div>
-        <nav id="lc-nav" class="lc-nav"></nav>
+        <nav id="lc-nav" class="lc-nav" aria-label="Workspace sections"></nav>
         <div id="lc-status" class="lc-rail-footer"></div>
       </aside>
       <div class="lc-workspace">
