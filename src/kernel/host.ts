@@ -23,6 +23,8 @@ import type {
   PluginStatus,
   RouteEntry,
   ServerPluginModule,
+  UiModuleInfo,
+  UiTrialState,
 } from './types.js';
 
 interface MountedPlugin {
@@ -64,6 +66,8 @@ export class LibreCollabKernel implements KernelApi {
   private routeCounter = 0;
   private mutex: Promise<void> = Promise.resolve();
   private storedCache = new Map<string, StoredPlugin>();
+  private uiTrial: UiTrialState | null = null;
+  private uiTrialTimer: NodeJS.Timeout | null = null;
 
   constructor(options: KernelOptions) {
     this.dataDir = path.resolve(options.dataDir);
@@ -108,6 +112,16 @@ export class LibreCollabKernel implements KernelApi {
     await this.runExclusive(async () => {
       await this.compiler.init();
       await this.registry.init();
+      const pending = this.registry.getPendingUiRevert();
+      if (pending) {
+        await this.registry.setBinding('ui.shell', pending.previousPluginId);
+        await this.registry.setPendingUiRevert(null);
+        this.appendLog(
+          'warn',
+          'kernel',
+          `Auto-reverted unconfirmed UI preview "${pending.activePluginId}" to "${pending.previousPluginId ?? 'auto'}" after restart`,
+        );
+      }
       await this.refreshStoredCache();
       await this.reconcileAll();
       this.appendLog('info', 'kernel', `Started with ${this.mounted.size}/${this.storedCache.size} active plugins`);
@@ -115,6 +129,7 @@ export class LibreCollabKernel implements KernelApi {
   }
 
   async stop(): Promise<void> {
+    this.clearUiTrialTimer();
     await this.runExclusive(async () => {
       const resolution = resolvePluginGraph(
         [...this.storedCache.values()].map((p) => ({
@@ -699,14 +714,197 @@ export class LibreCollabKernel implements KernelApi {
     return this.registry.getBindings();
   }
 
+  private clearUiTrialTimer(): void {
+    if (this.uiTrialTimer) {
+      clearTimeout(this.uiTrialTimer);
+      this.uiTrialTimer = null;
+    }
+  }
+
+  private scheduleUiTrialTimer(ttlMs: number): void {
+    this.clearUiTrialTimer();
+    const timer = setTimeout(() => {
+      void this.revertUi('timeout').catch((err) => {
+        this.appendLog(
+          'error',
+          'kernel',
+          `UI trial auto-revert failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      });
+    }, ttlMs);
+    timer.unref?.();
+    this.uiTrialTimer = timer;
+  }
+
+  getUiModules(): UiModuleInfo[] {
+    const activeId = this.activeCapWinners['ui.shell']?.pluginId ?? null;
+    const out: UiModuleInfo[] = [];
+    for (const stored of this.storedCache.values()) {
+      const providesUi = stored.manifest.provides.some((c) => c.capability === 'ui.shell');
+      if (!providesUi) continue;
+      const st = this.statuses.get(stored.id);
+      out.push({
+        id: stored.id,
+        name: stored.manifest.name,
+        version: stored.manifest.version,
+        description: stored.manifest.description,
+        author: stored.manifest.author,
+        tags: stored.manifest.tags,
+        enabled: stored.enabled,
+        status: st?.status ?? (stored.enabled ? 'pending' : 'disabled'),
+        active: activeId === stored.id,
+        previewing: this.uiTrial?.activePluginId === stored.id,
+        error: st?.error,
+        clientUrl: stored.hasClient ? `/assets/plugins/${stored.id}/client.mjs?rev=${stored.revision}` : null,
+        stylesUrl: stored.hasStyles ? `/assets/plugins/${stored.id}/styles.css?rev=${stored.revision}` : null,
+        revision: stored.revision,
+      });
+    }
+    return out.sort((a, b) => a.id.localeCompare(b.id));
+  }
+
+  getActiveUiShell(): {
+    id: string;
+    name: string;
+    version: string;
+    revision: number;
+    clientUrl: string | null;
+    stylesUrl: string | null;
+  } | null {
+    const activeId = this.activeCapWinners['ui.shell']?.pluginId;
+    if (!activeId) return null;
+    const stored = this.storedCache.get(activeId);
+    if (!stored || this.statuses.get(activeId)?.status !== 'active') return null;
+    return {
+      id: stored.id,
+      name: stored.manifest.name,
+      version: stored.manifest.version,
+      revision: stored.revision,
+      clientUrl: stored.hasClient ? `/assets/plugins/${stored.id}/client.mjs?rev=${stored.revision}` : null,
+      stylesUrl: stored.hasStyles ? `/assets/plugins/${stored.id}/styles.css?rev=${stored.revision}` : null,
+    };
+  }
+
+  getUiTrial(): UiTrialState | null {
+    return this.uiTrial ? { ...this.uiTrial } : null;
+  }
+
+  async previewUi(pluginId: string, ttlSeconds = 15): Promise<UiTrialState> {
+    return this.runExclusive(async () => {
+      assertValidPluginId(pluginId);
+      const target = this.storedCache.get(pluginId);
+      if (!target) throw new Error(`UI plugin "${pluginId}" not found`);
+      if (!target.manifest.provides.some((c) => c.capability === 'ui.shell')) {
+        throw new Error(`Plugin "${pluginId}" does not provide capability "ui.shell"`);
+      }
+      if (!target.enabled) {
+        await this.registry.setEnabled(pluginId, true);
+        await this.refreshStoredCache();
+      }
+      const clampedTtl = Math.max(3, Math.min(120, Math.round(Number(ttlSeconds) || 15)));
+      const prevBinding = this.registry.getBindings()['ui.shell'] ?? null;
+      const previousPluginId = this.uiTrial ? this.uiTrial.previousPluginId : prevBinding;
+      const startedMs = Date.now();
+      const trial: UiTrialState = {
+        activePluginId: pluginId,
+        previousPluginId,
+        startedAt: new Date(startedMs).toISOString(),
+        expiresAt: new Date(startedMs + clampedTtl * 1000).toISOString(),
+        ttlSeconds: clampedTtl,
+      };
+      await this.registry.setBinding('ui.shell', pluginId);
+      await this.registry.setPendingUiRevert(trial);
+      await this.reconcileAll(new Set([pluginId, ...(prevBinding ? [prevBinding] : [])]));
+      const after = this.getPlugin(pluginId);
+      if (!after || after.status !== 'active') {
+        await this.registry.setBinding('ui.shell', previousPluginId);
+        await this.registry.setPendingUiRevert(null);
+        this.uiTrial = null;
+        this.clearUiTrialTimer();
+        await this.reconcileAll(new Set([pluginId, ...(previousPluginId ? [previousPluginId] : [])]));
+        throw new Error(`Failed to activate UI plugin "${pluginId}": ${after?.error ?? 'not active'}`);
+      }
+      this.uiTrial = trial;
+      this.scheduleUiTrialTimer(clampedTtl * 1000);
+      this.appendLog(
+        'info',
+        'kernel',
+        `Started ${clampedTtl}s UI preview "${pluginId}" (revert target: "${previousPluginId ?? 'auto'}")`,
+      );
+      this.emitEvent('kernel:ui-changed', {
+        activePluginId: this.getActiveUiShell()?.id ?? null,
+        trial: { ...trial },
+        action: 'preview',
+      });
+      return { ...trial };
+    });
+  }
+
+  async confirmUi(): Promise<{ activePluginId: string | null }> {
+    return this.runExclusive(async () => {
+      this.clearUiTrialTimer();
+      this.uiTrial = null;
+      await this.registry.setPendingUiRevert(null);
+      const activePluginId = this.getActiveUiShell()?.id ?? null;
+      this.appendLog('info', 'kernel', `Confirmed UI shell "${activePluginId ?? 'auto'}"`);
+      this.emitEvent('kernel:ui-changed', {
+        activePluginId,
+        trial: null,
+        action: 'confirmed',
+      });
+      return { activePluginId };
+    });
+  }
+
+  async revertUi(reason = 'manual'): Promise<{ activePluginId: string | null }> {
+    return this.runExclusive(async () => {
+      this.clearUiTrialTimer();
+      const pending = this.uiTrial ?? this.registry.getPendingUiRevert();
+      if (!pending) {
+        return { activePluginId: this.getActiveUiShell()?.id ?? null };
+      }
+      this.uiTrial = null;
+      await this.registry.setPendingUiRevert(null);
+      await this.registry.setBinding('ui.shell', pending.previousPluginId);
+      const force = new Set<string>([pending.activePluginId]);
+      if (pending.previousPluginId) force.add(pending.previousPluginId);
+      await this.reconcileAll(force);
+      const activePluginId = this.getActiveUiShell()?.id ?? null;
+      this.appendLog(
+        'info',
+        'kernel',
+        `Reverted UI shell from "${pending.activePluginId}" to "${activePluginId ?? 'auto'}" (${reason})`,
+      );
+      this.emitEvent('kernel:ui-changed', {
+        activePluginId,
+        trial: null,
+        action: 'reverted',
+        reason,
+      });
+      return { activePluginId };
+    });
+  }
+
   async setBinding(capability: string, pluginId: string | null): Promise<void> {
     await this.runExclusive(async () => {
       const prev = this.registry.getBindings()[capability];
       await this.registry.setBinding(capability, pluginId);
+      if (capability === 'ui.shell' && (this.uiTrial || this.registry.getPendingUiRevert())) {
+        this.clearUiTrialTimer();
+        this.uiTrial = null;
+        await this.registry.setPendingUiRevert(null);
+      }
       const force = new Set<string>();
       if (prev) force.add(prev);
       if (pluginId) force.add(pluginId);
       await this.reconcileAll(force);
+      if (capability === 'ui.shell') {
+        this.emitEvent('kernel:ui-changed', {
+          activePluginId: this.getActiveUiShell()?.id ?? null,
+          trial: null,
+          action: 'bound',
+        });
+      }
     });
   }
 
@@ -866,6 +1064,19 @@ export class LibreCollabKernel implements KernelApi {
   async disablePlugin(id: string): Promise<PluginRecord> {
     return this.runExclusive(async () => {
       assertValidPluginId(id);
+      if (this.uiTrial?.activePluginId === id) {
+        this.clearUiTrialTimer();
+        const prev = this.uiTrial.previousPluginId;
+        this.uiTrial = null;
+        await this.registry.setPendingUiRevert(null);
+        await this.registry.setBinding('ui.shell', prev);
+        this.emitEvent('kernel:ui-changed', {
+          activePluginId: prev,
+          trial: null,
+          action: 'reverted',
+          reason: 'disabled',
+        });
+      }
       await this.registry.setEnabled(id, false);
       await this.refreshStoredCache();
       await this.reconcileAll(new Set([id]));

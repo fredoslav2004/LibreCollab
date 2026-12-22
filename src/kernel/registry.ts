@@ -5,6 +5,7 @@ import type {
   MarketplaceCatalogEntry,
   PluginFiles,
   PluginManifest,
+  UiTrialState,
 } from './types.js';
 import { assertSafeExtraPath, assertValidPluginId, parseManifest } from './manifest.js';
 
@@ -56,6 +57,7 @@ export class PluginRegistry {
       this.state = {
         version: 1,
         bindings: parsed.bindings ?? {},
+        pendingUiRevert: parsed.pendingUiRevert,
         plugins: parsed.plugins ?? {},
       };
     } catch {
@@ -79,6 +81,19 @@ export class PluginRegistry {
       delete this.state.bindings[capability];
     } else {
       this.state.bindings[capability] = pluginId;
+    }
+    await this.saveState();
+  }
+
+  getPendingUiRevert(): UiTrialState | null {
+    return this.state.pendingUiRevert ? { ...this.state.pendingUiRevert } : null;
+  }
+
+  async setPendingUiRevert(trial: UiTrialState | null): Promise<void> {
+    if (trial === null) {
+      delete this.state.pendingUiRevert;
+    } else {
+      this.state.pendingUiRevert = { ...trial };
     }
     await this.saveState();
   }
@@ -400,6 +415,27 @@ async function copyDir(src: string, dest: string): Promise<void> {
   }
 }
 
+const BINARY_EXTENSIONS = new Set([
+  '.mp4',
+  '.webm',
+  '.ogg',
+  '.m4v',
+  '.mov',
+  '.mp3',
+  '.wav',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.webp',
+  '.avif',
+  '.woff2',
+  '.woff',
+  '.pdf',
+  '.zip',
+  '.bin',
+]);
+
 async function collectExtraFiles(
   baseDir: string,
   relPrefix: string,
@@ -413,6 +449,7 @@ async function collectExtraFiles(
     if (entry.isDirectory()) {
       await collectExtraFiles(baseDir, rel, reserved, out);
     } else if (entry.isFile() && !reserved.has(rel)) {
+      if (BINARY_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) continue;
       const content = await fs.readFile(path.join(baseDir, rel), 'utf8').catch(() => null);
       if (content !== null) out[rel] = content;
     }

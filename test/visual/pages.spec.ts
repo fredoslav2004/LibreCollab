@@ -19,8 +19,12 @@ test.describe('Pages & Content Renderers', () => {
 
     const svg = page.locator('#pg-content-area .lc-diagram svg').first();
     await expect(svg).toBeVisible();
-    const box = await svg.boundingBox();
-    expect(box && box.width > 120 && box.height > 80, `Unexpected SVG bbox: ${JSON.stringify(box)}`).toBe(true);
+    await expect
+      .poll(async () => {
+        const b = await svg.boundingBox().catch(() => null);
+        return Boolean(b && b.width > 120 && b.height > 80);
+      })
+      .toBe(true);
     const lightSvgId = await svg.getAttribute('id');
     const lightFill = await svg.locator('rect').first().evaluate((el) => getComputedStyle(el).fill);
 

@@ -1,7 +1,7 @@
 import mermaid from 'mermaid';
 
 let renderSeq = 0;
-let themeListenerBound = false;
+let listenersBound = false;
 
 function escHtml(str: string): string {
   return String(str ?? '')
@@ -19,8 +19,57 @@ function isDarkMode(): boolean {
   return Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
 }
 
+function isPumlPlain(): boolean {
+  return document.documentElement.getAttribute('data-lc-ui') === 'ui-puml-plain';
+}
+
 function initTheme() {
   const dark = isDarkMode();
+  if (isPumlPlain()) {
+    const fg = dark ? '#ffffff' : '#000000';
+    const bg = dark ? '#000000' : '#ffffff';
+    const fill = dark ? '#111111' : '#ffffff';
+    const cluster = dark ? '#080808' : '#f7f7f7';
+    mermaid.initialize({
+      startOnLoad: false,
+      securityLevel: 'strict',
+      theme: 'base',
+      themeVariables: {
+        darkMode: dark,
+        background: bg,
+        primaryColor: fill,
+        primaryTextColor: fg,
+        primaryBorderColor: fg,
+        secondaryColor: fill,
+        secondaryTextColor: fg,
+        secondaryBorderColor: fg,
+        tertiaryColor: cluster,
+        tertiaryTextColor: fg,
+        tertiaryBorderColor: fg,
+        lineColor: fg,
+        textColor: fg,
+        mainBkg: fill,
+        nodeBorder: fg,
+        clusterBkg: cluster,
+        clusterBorder: fg,
+        edgeLabelBackground: bg,
+        actorBkg: fill,
+        actorBorder: fg,
+        actorTextColor: fg,
+        actorLineColor: fg,
+        signalColor: fg,
+        signalTextColor: fg,
+        labelBoxBkgColor: fill,
+        labelBoxBorderColor: fg,
+        labelTextColor: fg,
+        noteBkgColor: cluster,
+        noteBorderColor: fg,
+        noteTextColor: fg,
+        fontFamily: 'ui-monospace, "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace',
+      },
+    });
+    return;
+  }
   mermaid.initialize({
     startOnLoad: false,
     securityLevel: 'strict',
@@ -51,9 +100,12 @@ async function rerenderVisibleDiagrams() {
 }
 
 export function mount(api: any) {
-  if (!themeListenerBound) {
-    themeListenerBound = true;
+  if (!listenersBound) {
+    listenersBound = true;
     window.addEventListener('lc:theme-change', () => {
+      void rerenderVisibleDiagrams();
+    });
+    window.addEventListener('lc:ui-change', () => {
       void rerenderVisibleDiagrams();
     });
   }

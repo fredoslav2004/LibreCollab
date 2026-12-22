@@ -1,0 +1,26 @@
+{
+  "id": "renderer-csv",
+  "name": "Interactive CSV Table",
+  "version": "1.0.0",
+  "description": "Renders text/csv items and fenced ```csv blocks as sortable, filterable interactive tables with source toggle and CSV download.",
+  "category": "renderer",
+  "author": "LibreCollab",
+  "license": "MIT",
+  "provides": [
+    {
+      "capability": "renderer.csv",
+      "version": "1.0.0",
+      "description": "Interactive CSV table renderer"
+    }
+  ],
+  "requires": [
+    {
+      "capability": "protocol.renderer",
+      "range": "^1.0.0"
+    }
+  ],
+  "optionalRequires": [],
+  "server": "server.ts",
+  "client": "client.ts",
+  "tags": ["csv", "table", "data", "renderer"]
+}

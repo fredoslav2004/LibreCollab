@@ -1,0 +1,26 @@
+{
+  "id": "ui-notion",
+  "name": "Notion Layout",
+  "version": "1.0.0",
+  "description": "Warm-neutral Notion-style workspace with nested page tree, Ctrl+K quick find, favorites, covers/icons, properties drawer, width toggle, floating TOC, and subpages grid.",
+  "category": "ui",
+  "author": "LibreCollab",
+  "license": "MIT",
+  "provides": [
+    {
+      "capability": "ui.shell",
+      "version": "1.0.0",
+      "description": "Standalone SPA UI shell (Notion-style workspace)"
+    }
+  ],
+  "requires": [],
+  "optionalRequires": [
+    {
+      "capability": "protocol.content",
+      "range": "^1.0.0"
+    }
+  ],
+  "client": "client.ts",
+  "clientStyles": "styles.css",
+  "tags": ["ui", "shell", "notion", "wiki", "docs", "tree"]
+}

@@ -17,6 +17,7 @@ export type PluginCategory =
   | 'protocol'
   | 'app'
   | 'renderer'
+  | 'ui'
   | 'ai'
   | 'admin'
   | 'custom';
@@ -74,9 +75,35 @@ export interface PluginRecord {
   updatedAt: string;
 }
 
+export interface UiTrialState {
+  activePluginId: string;
+  previousPluginId: string | null;
+  startedAt: string;
+  expiresAt: string;
+  ttlSeconds: number;
+}
+
+export interface UiModuleInfo {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  author?: string;
+  tags?: string[];
+  enabled: boolean;
+  status: PluginStatus;
+  active: boolean;
+  previewing: boolean;
+  error?: string;
+  clientUrl: string | null;
+  stylesUrl: string | null;
+  revision: number;
+}
+
 export interface KernelStateFile {
   version: 1;
   bindings: Record<string, string>; // capability -> preferred pluginId
+  pendingUiRevert?: UiTrialState;
   plugins: Record<
     string,
     {
@@ -138,6 +165,11 @@ export interface KernelApi {
   getDependencyGraph(): DependencyGraph;
   getBindings(): Record<string, string>;
   setBinding(capability: string, pluginId: string | null): Promise<void>;
+  getUiModules(): UiModuleInfo[];
+  getUiTrial(): UiTrialState | null;
+  previewUi(pluginId: string, ttlSeconds?: number): Promise<UiTrialState>;
+  confirmUi(): Promise<{ activePluginId: string | null }>;
+  revertUi(reason?: string): Promise<{ activePluginId: string | null }>;
   createPlugin(input: {
     manifest: unknown;
     server?: string;

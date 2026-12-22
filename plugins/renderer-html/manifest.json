@@ -1,0 +1,26 @@
+{
+  "id": "renderer-html",
+  "name": "Sandboxed HTML Preview",
+  "version": "1.0.0",
+  "description": "Renders text/html, text/vnd.librecollab.widget+html, and fenced html-preview/html-live blocks inside an opaque-origin sandboxed iframe (allow-scripts only, no allow-same-origin).",
+  "category": "renderer",
+  "author": "LibreCollab",
+  "license": "MIT",
+  "provides": [
+    {
+      "capability": "renderer.html",
+      "version": "1.0.0",
+      "description": "Sandboxed HTML/JS widget renderer"
+    }
+  ],
+  "requires": [
+    {
+      "capability": "protocol.renderer",
+      "range": "^1.0.0"
+    }
+  ],
+  "optionalRequires": [],
+  "server": "server.ts",
+  "client": "client.ts",
+  "tags": ["html", "sandbox", "widget", "renderer"]
+}

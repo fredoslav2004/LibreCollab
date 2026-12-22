@@ -13,7 +13,10 @@ async function readPluginDir(dirName: string) {
   const manifest = JSON.parse(await fs.readFile(path.join(dir, 'manifest.json'), 'utf8'));
   const server = manifest.server ? await fs.readFile(path.join(dir, manifest.server), 'utf8') : undefined;
   const client = manifest.client ? await fs.readFile(path.join(dir, manifest.client), 'utf8') : undefined;
-  return { manifest, server, client };
+  const clientStyles = manifest.clientStyles
+    ? await fs.readFile(path.join(dir, manifest.clientStyles), 'utf8')
+    : undefined;
+  return { manifest, server, client, clientStyles };
 }
 
 async function mcpCall(
@@ -365,6 +368,174 @@ test('full kernel lifecycle: capability binding switch, cascading reload, rollba
     // Unauthorized MCP request returns 401
     const unauthMcp = await app.request('http://localhost/mcp', { method: 'POST' });
     assert.equal(unauthMcp.status, 401);
+  } finally {
+    await kernel.stop();
+    await fs.rm(tmp, { recursive: true, force: true });
+    await fs.rm(compiledDir, { recursive: true, force: true });
+  }
+});
+
+test('modular ui.shell confirm-or-revert lease, bootstrap filtering, restart recovery, and HTTP Range streaming', async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'lc-e2e-ui-'));
+  const dataDir = path.join(tmp, 'data');
+  const emptyStdlib = path.join(tmp, 'stdlib');
+  const marketplacePath = path.join(repoRoot, 'marketplace', 'catalog.json');
+  const compiledDir = path.join(repoRoot, '.lc-compiled-test-ui');
+  await fs.mkdir(emptyStdlib, { recursive: true });
+
+  const makeKernel = () =>
+    new LibreCollabKernel({
+      dataDir,
+      stdlibDir: emptyStdlib,
+      marketplacePath,
+      compiledDir,
+      publicUrl: 'http://localhost:3998',
+    });
+
+  let kernel = makeKernel();
+  try {
+    await kernel.start();
+    let app = createKernelHttpApp(kernel, path.join(repoRoot, 'dist', 'public'));
+
+    // Mount all three UI shells + protocol-renderer + renderer-media (with binary files)
+    for (const id of ['ui-classic', 'ui-puml-plain', 'ui-notion', 'protocol-renderer', 'renderer-media']) {
+      const files = await readPluginDir(id);
+      const rec = await kernel.createPlugin({
+        manifest: files.manifest,
+        server: files.server,
+        client: files.client,
+        clientStyles: files.clientStyles,
+      });
+      assert.equal(rec.status, 'active', `${id} failed: ${rec.error}`);
+    }
+    await fs.cp(
+      path.join(repoRoot, 'plugins', 'renderer-media', 'files'),
+      path.join(kernel.registry.pluginDir('renderer-media'), 'files'),
+      { recursive: true },
+    );
+
+    // 1. Default shell is ui-classic (semver tie-breaker: id ascending)
+    const boot1 = await (await app.request('http://localhost/api/kernel/bootstrap')).json();
+    assert.equal(boot1.uiShell.id, 'ui-classic');
+    assert.equal(boot1.uiModules.length, 3);
+    assert.equal(boot1.uiTrial, null);
+    const uiInClient = boot1.clientPlugins.filter((p: { provides: string[] }) => p.provides.includes('ui.shell'));
+    assert.deepEqual(
+      uiInClient.map((p: { id: string }) => p.id),
+      ['ui-classic'],
+      'Bootstrap must only expose the active ui.shell plugin in clientPlugins',
+    );
+
+    // 2. GET /api/kernel/ui lists all 3 modules
+    const uiList = await (await app.request('http://localhost/api/kernel/ui')).json();
+    assert.equal(uiList.activePluginId, 'ui-classic');
+    assert.equal(uiList.uiModules.length, 3);
+
+    // 3. Preview ui-puml-plain
+    const p1Res = await app.request('http://localhost/api/kernel/ui/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pluginId: 'ui-puml-plain', ttlSeconds: 15 }),
+    });
+    assert.equal(p1Res.status, 200);
+    const p1 = await p1Res.json();
+    assert.equal(p1.activePluginId, 'ui-puml-plain');
+    assert.equal(p1.trial.previousPluginId, null);
+
+    // 4. Chained preview to ui-notion preserves original previousPluginId (null -> auto ui-classic)
+    const p2Res = await app.request('http://localhost/api/kernel/ui/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pluginId: 'ui-notion', ttlSeconds: 15 }),
+    });
+    assert.equal(p2Res.status, 200);
+    const p2 = await p2Res.json();
+    assert.equal(p2.activePluginId, 'ui-notion');
+    assert.equal(p2.trial.previousPluginId, null);
+
+    // 5. Revert returns to ui-classic
+    const rev = await (await app.request('http://localhost/api/kernel/ui/revert', { method: 'POST' })).json();
+    assert.equal(rev.activePluginId, 'ui-classic');
+    assert.equal(rev.trial, null);
+
+    // 6. Explicitly bind ui-classic, preview ui-notion, confirm -> persisted & clears pendingUiRevert
+    await kernel.setBinding('ui.shell', 'ui-classic');
+    const p3 = await (
+      await app.request('http://localhost/api/kernel/ui/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pluginId: 'ui-notion', ttlSeconds: 15 }),
+      })
+    ).json();
+    assert.equal(p3.activePluginId, 'ui-notion');
+    assert.equal(p3.trial.previousPluginId, 'ui-classic');
+    const conf = await (await app.request('http://localhost/api/kernel/ui/confirm', { method: 'POST' })).json();
+    assert.equal(conf.activePluginId, 'ui-notion');
+    assert.equal(kernel.registry.getPendingUiRevert(), null);
+
+    // 7. Timeout auto-revert (TTL clamped to min 3s)
+    const pTimeout = await (
+      await app.request('http://localhost/api/kernel/ui/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pluginId: 'ui-puml-plain', ttlSeconds: 1 }),
+      })
+    ).json();
+    assert.equal(pTimeout.trial.ttlSeconds, 3);
+    assert.equal(pTimeout.activePluginId, 'ui-puml-plain');
+    await new Promise((r) => setTimeout(r, 3600));
+    assert.equal(kernel.getActiveUiShell()?.id, 'ui-notion');
+    assert.equal(kernel.getUiTrial(), null);
+
+    // 8. Restart auto-revert from persisted pendingUiRevert in state.json
+    await kernel.previewUi('ui-puml-plain', 30);
+    assert.equal(kernel.getActiveUiShell()?.id, 'ui-puml-plain');
+    const rawState = JSON.parse(await fs.readFile(path.join(dataDir, 'state.json'), 'utf8'));
+    assert.equal(rawState.pendingUiRevert?.activePluginId, 'ui-puml-plain');
+    assert.equal(rawState.pendingUiRevert?.previousPluginId, 'ui-notion');
+    await kernel.stop();
+
+    kernel = makeKernel();
+    await kernel.start();
+    app = createKernelHttpApp(kernel, path.join(repoRoot, 'dist', 'public'));
+    assert.equal(kernel.getActiveUiShell()?.id, 'ui-notion', 'Kernel restart must auto-revert unconfirmed UI');
+    assert.equal(kernel.registry.getPendingUiRevert(), null);
+
+    // 9. HTTP Range streaming for demo.mp4 (200, 206, suffix 206, 416)
+    const full = await app.request('http://localhost/assets/plugins/renderer-media/files/demo.mp4');
+    assert.equal(full.status, 200);
+    assert.equal(full.headers.get('content-type'), 'video/mp4');
+    assert.equal(full.headers.get('accept-ranges'), 'bytes');
+    const totalLen = Number(full.headers.get('content-length'));
+    assert.ok(totalLen > 1024, `Expected real MP4 video, got ${totalLen} bytes`);
+
+    const partial = await app.request('http://localhost/assets/plugins/renderer-media/files/demo.mp4', {
+      headers: { Range: 'bytes=0-127' },
+    });
+    assert.equal(partial.status, 206);
+    assert.equal(partial.headers.get('content-range'), `bytes 0-127/${totalLen}`);
+    assert.equal((await partial.arrayBuffer()).byteLength, 128);
+
+    const suffix = await app.request('http://localhost/assets/plugins/renderer-media/files/demo.mp4', {
+      headers: { Range: 'bytes=-32' },
+    });
+    assert.equal(suffix.status, 206);
+    assert.equal(suffix.headers.get('content-range'), `bytes ${totalLen - 32}-${totalLen - 1}/${totalLen}`);
+    assert.equal((await suffix.arrayBuffer()).byteLength, 32);
+
+    const oob = await app.request('http://localhost/assets/plugins/renderer-media/files/demo.mp4', {
+      headers: { Range: `bytes=${totalLen + 100}-${totalLen + 200}` },
+    });
+    assert.equal(oob.status, 416);
+    assert.equal(oob.headers.get('content-range'), `bytes */${totalLen}`);
+
+    // Security: plugin source files outside files/ must never be exposed
+    const srcLeak = await app.request('http://localhost/assets/plugins/renderer-media/files/server.ts');
+    assert.equal(srcLeak.status, 404);
+    const traversal = await app.request('http://localhost/assets/plugins/renderer-media/files/%2e%2e%2fserver.ts');
+    assert.ok(traversal.status === 400 || traversal.status === 404, `Unexpected traversal status: ${traversal.status}`);
+    const traversalRaw = await app.request('http://localhost/assets/plugins/renderer-media/files/..%2fserver.ts');
+    assert.ok(traversalRaw.status === 400 || traversalRaw.status === 404, `Unexpected traversal status: ${traversalRaw.status}`);
   } finally {
     await kernel.stop();
     await fs.rm(tmp, { recursive: true, force: true });

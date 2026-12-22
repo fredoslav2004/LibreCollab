@@ -33,7 +33,7 @@ export const PluginManifestSchema = z.object({
   version: SemverString,
   description: z.string().max(1000).default(''),
   category: z
-    .enum(['storage', 'protocol', 'app', 'renderer', 'ai', 'admin', 'custom'])
+    .enum(['storage', 'protocol', 'app', 'renderer', 'ui', 'ai', 'admin', 'custom'])
     .default('custom'),
   author: z.string().max(120).optional(),
   license: z.string().max(64).optional(),

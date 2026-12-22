@@ -108,11 +108,9 @@ test.describe('Authentication & Setup flows', () => {
     await page.click('#lc-logout-btn');
     await page.waitForSelector('#lc-auth-form');
 
-    await expect(page.locator('#lc-app')).toBeHidden();
-    await expect(page.locator('#lc-main')).toBeEmpty();
-    await expect(page.locator('#lc-nav')).toBeEmpty();
-    await expect(page.locator('#lc-topbar-left')).toBeEmpty();
-    await expect(page.locator('#lc-topbar-right')).toBeEmpty();
+    await expect(page.locator('#lc-ui-root')).toBeHidden();
+    await expect(page.locator('#lc-ui-root')).toBeEmpty();
+    await expect(page.locator('#lc-app')).toHaveCount(0);
     await assertLayoutHealth(page, { checkAuthInViewport: true });
 
     // Wait 4s to confirm EventSource does not reconnect and spam 401s
